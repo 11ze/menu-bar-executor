@@ -1,6 +1,6 @@
 # MenuBarExecutor 界面规范与验收
 
-软件界面与 Ryugi 交互原型 `.ryugi/artifacts/html/menu-bar-executor/index.html` 保持一致。GitHub Pages 发布同一份文件，作为面向外部用户的产品交互演示页（展示 main 分支最新版本，不保证与已发布的原生版本同步）。原生实现按窗口内部布局对齐；网页外部的桌面背景、顶部导览、产品介绍、快捷试玩条和下载入口均不属于软件界面。旧设计稿已移除。
+软件界面与 Ryugi 交互原型 `.artideck/artifacts/html/menu-bar-executor/index.html` 保持一致。GitHub Pages 发布同一份文件，作为面向外部用户的产品交互演示页（展示 main 分支最新版本，不保证与已发布的原生版本同步）。原生实现按窗口内部布局对齐；网页外部的左侧常驻导航、演示画布、菜单栏情境条、底部快捷体验条和下载入口均不属于软件界面。旧设计稿已移除。
 
 同步原则：优先使用稳定的原生控件与 `InterfaceStyle.swift` 中已收口的复用基元（如 `ToolbarSearchField`、`InterfaceTextField`、统一按钮样式与 `WindowHeader`）。若某处样式在 macOS 原生实现中需要脆弱的 `NSCell` 魔改或高风险桥接，在界面美观的前提下，允许设计稿向原生实际形态妥协并同步更新，始终保持原型与软件一致。硬检查项：所有可点控件留白必须纳入点击命中区；所有桥接输入框必须做中文 `hasMarkedText()` 保护。编辑表单单行输入框聚焦统一使用 1px 蓝色边框（原生 `InterfaceTextField` 与原型 `.field input:focus` 保持一致）。
 
@@ -9,7 +9,7 @@
 在仓库根目录执行：
 
 ```bash
-python3 -m http.server 4311 --directory .ryugi/artifacts/html/menu-bar-executor
+python3 -m http.server 4311 --directory .artideck/artifacts/html/menu-bar-executor
 ```
 
 访问 <http://localhost:4311/>。CSS、JS 内联在 `index.html` 中，无外部字体、图片、脚本或构建依赖。只修改这份原型，不维护发布副本。
@@ -19,9 +19,9 @@ python3 -m http.server 4311 --directory .ryugi/artifacts/html/menu-bar-executor
 - `Sources/App/Views/InterfaceStyle.swift`：surface、chrome、subtle、material、line、text、muted、selection 配色角色及深浅色值，与 HTML 设计稿一致。
 - `Sources/App/CommandPaletteView.swift`、`Views/CommandsListView.swift`、`Views/CommandEditorView.swift`、`Views/GeneralSettingsView.swift`、`Views/HistoryView.swift`：功能和字段边界。
 
-五个导览入口覆盖命令面板、命令管理、命令编辑、通用设置、执行历史。应用内设置仍分为“命令 / 通用”两个标签；顶部导航、重置示例、主题切换、下载按钮、模拟菜单栏锚点、底部试一试引导条与下方产品导览/特性介绍仅用于对外展示与体验，不改动应用窗口内部界面。
+五个导览入口覆盖命令面板、命令管理、命令编辑、通用设置、执行历史。应用内设置仍分为“命令 / 通用”两个标签；左侧常驻导航、重置示例、主题切换、下载按钮、模拟菜单栏锚点与画布底部试一试条仅用于对外展示与体验，不改动应用窗口内部界面。
 
-外部背景采用浅色中性灰 `#f4f4f4`、深色中性灰 `#171717`，演示画布采用更低一阶的中性灰配微弱点阵，浅色窗口阴影去除绿色调，使应用窗口成为主体。背景、页面导航与产品介绍均不属于软件界面。应用内保留系统蓝、系统中文字体和等宽命令文字，用列表分隔线与材质层次组织信息；未增加软件设置或数据字段。
+展示页整体是一个应用外壳：左侧 238px 常驻导航（浅色 `#f1f2f5`、深色 `#191a1d`），右侧上方 42px 工具条，下方演示画布配微弱点阵（浅色 `#eceef2`、深色 `#0f1013`）。窗口在画布中垂直居中，模拟菜单栏条与窗口顶部连成一体。浅色窗口阴影去除绿色调，使应用窗口成为主体。背景与导航不属于软件界面。应用内保留系统蓝、系统中文字体和等宽命令文字，用列表分隔线与材质层次组织信息；未增加软件设置或数据字段。
 
 ## 尺寸与风格
 
@@ -129,7 +129,7 @@ python3 -m http.server 4311 --directory .ryugi/artifacts/html/menu-bar-executor
 
 在线地址：<https://11ze.github.io/menu-bar-executor/>。
 
-`.github/workflows/pages.yml` 将 `.ryugi/artifacts/html/menu-bar-executor` 直接交给 `actions/upload-pages-artifact`，不复制或另写一份原型。该目录内只跟踪 `index.html`；Ryugi 配置、批注、评审画板和运行状态不进入发布源。Pages 运行不依赖 Ryugi 服务或 Cloud 账号。
+`.github/workflows/pages.yml` 将 `.artideck/artifacts/html/menu-bar-executor` 直接交给 `actions/upload-pages-artifact`，不复制或另写一份原型。该目录内只跟踪 `index.html`；Artideck 配置、批注、评审画板和运行状态不进入发布源。Pages 运行不依赖 Artideck 服务或 Cloud 账号。
 
 修改原型后，用 Ryugi 检查并执行上面的交互验收。原型或工作流变更推送到 `main` 后自动发布，也可手动运行 Deploy design preview。未提交、未推送的本地修改不会出现在 Pages。
 
