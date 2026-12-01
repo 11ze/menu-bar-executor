@@ -9,13 +9,6 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     MACOSX_DEPLOYMENT_TARGET: "12.0"
-    # 对所有配置生效：Xcode 默认 YES，会让发布包带上无人消费的覆盖率插桩
-    ENABLE_CODE_COVERAGE: NO
-  configs:
-    # 发布包去符号表，崩溃日志用随 Release 发布的 dSYM 符号化
-    Release:
-      DEPLOYMENT_POSTPROCESSING: YES
-      DEAD_CODE_STRIPPING: YES
 
 packages:
   KeyboardShortcuts:

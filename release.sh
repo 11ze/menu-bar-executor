@@ -52,13 +52,11 @@ generate_release_notes() {
 echo "📦 开始构建 ${PROJECT_NAME} v${VERSION} ..."
 
 # 清理并构建（构建到 /tmp，规避 iCloud 扩展属性导致签名失败）
-# 工程级的 ENABLE_CODE_COVERAGE=NO 管不到 SPM 包目标，命令行再压一次，与 CI 保持一致
 echo "🔨 构建中..."
 xcodebuild -project ${PROJECT_NAME}.xcodeproj \
     -scheme ${SCHEME} \
     -configuration ${CONFIG} \
     -derivedDataPath ${BUILD_PATH} \
-    ENABLE_CODE_COVERAGE=NO \
     clean build
 
 # 获取构建产物路径（与上面的 derivedDataPath 对应）
