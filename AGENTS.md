@@ -22,7 +22,7 @@ xcodebuild test -project menu-bar-executor.xcodeproj \
   -destination 'platform=macOS'
 ```
 
-发版：改 `Resources/Info.plist` 版本并提交后，打 `v*` tag 推到 origin，由 [.github/workflows/release.yml](.github/workflows/release.yml) 校验版本、构建通用包（arm64 + x86_64）并发布 Release。`release.sh` 只做本地自测打包，不上传。发布说明由 [scripts/release-notes.sh](scripts/release-notes.sh) 生成，本地和 CI 共用。
+发版：改 `Resources/Info.plist` 版本并提交后，打 `v*` tag 推到 origin，由 [.github/workflows/release.yml](.github/workflows/release.yml) 校验版本、构建通用包（arm64 + x86_64）并发布 Release。`release.sh` 只做本地自测打包，不上传。发布说明由 [scripts/release-notes.sh](scripts/release-notes.sh) 生成，本地和 CI 共用。发布包不带符号表和覆盖率插桩，崩溃日志用 Release 资产里的 `MenuBarExecutor-<版本>-dSYM.zip` 符号化。注意工程级的 `ENABLE_CODE_COVERAGE` 管不到 SPM 包目标，所以 CI 和 `release.sh` 的构建命令行都额外带 `ENABLE_CODE_COVERAGE=NO`，两处要一起改。补发已有 tag 走同一条校验，源码里没有去符号表设置的旧 tag（v1.9.0 及更早）会在 Verify package 失败。
 
 ## 界面修改
 

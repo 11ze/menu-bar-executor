@@ -66,6 +66,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" Resources/Info.plist
           echo "CFBundleVersion=$build"
 
+      # 工程级的 ENABLE_CODE_COVERAGE=NO 管不到 SPM 包目标，命令行再压一次，否则依赖仍带插桩。
       - name: Build
         run: |
           xcodebuild -project menu-bar-executor.xcodeproj \
@@ -74,6 +75,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/build" \
             ARCHS="arm64 x86_64" \
             ONLY_ACTIVE_ARCH=NO \
+            ENABLE_CODE_COVERAGE=NO \
             build
 
       - name: Package
@@ -82,6 +84,8 @@ jobs:
           app="$RUNNER_TEMP/build/Build/Products/Release/MenuBarExecutor.app"
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent "$app" "dist/MenuBarExecutor-${version}.zip"
+          # 发布包不带符号表，dSYM 单独随 Release 发布，供崩溃日志符号化。
+          ditto -c -k --keepParent "$app.dSYM" "dist/MenuBarExecutor-${version}-dSYM.zip"
 
       - name: Verify package
         run: |
@@ -97,6 +101,22 @@ jobs:
 
           codesign --verify --deep --strict "$app"
 
+          # 发布包不得带覆盖率插桩（Xcode 默认开启；工程级设置管不到 SPM 包目标，Build 命令行也压了一次），
+          # 也不得残留函数符号；崩溃日志用随 Release 发布的 dSYM 符号化。
+          # __mh_execute_header 是 Mach-O 头的固定导出，不算。nm 必须带 -arch all，不带时只看本机架构那一个切片。
+          # 先存输出再用 grep -c：grep -q 命中即退出，上游可能收到 SIGPIPE，开了 pipefail 时断言可能被判成假。
+          bin="$app/Contents/MacOS/MenuBarExecutor"
+          load_commands=$(otool -l "$bin")
+          symbols=$(nm -arch all "$bin")
+          if [ "$(grep -c 'segname __LLVM_COV' <<< "$load_commands")" -gt 0 ]; then
+            echo "二进制带覆盖率插桩，检查 project.yml 的 ENABLE_CODE_COVERAGE 和 Build 步骤的同名参数" >&2
+            exit 1
+          fi
+          if [ "$(grep -v '__mh_execute_header' <<< "$symbols" | grep -c ' [tT] ')" -gt 0 ]; then
+            echo "二进制未 strip，检查 project.yml 的 DEPLOYMENT_POSTPROCESSING" >&2
+            exit 1
+          fi
+
           # 解压后重启签名校验，确认打包没破坏签名。
           rm -rf "$RUNNER_TEMP/unzipped"
           mkdir -p "$RUNNER_TEMP/unzipped"
@@ -109,7 +129,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${TAG#v}"
-          files=("dist/MenuBarExecutor-${version}.zip")
+          files=("dist/MenuBarExecutor-${version}.zip" "dist/MenuBarExecutor-${version}-dSYM.zip")
 
           extra=""
           case "$TAG" in
@@ -128,7 +148,7 @@ jobs:
               echo
               echo "---"
               echo
-              echo "macOS：下载 .zip，解压后把 MenuBarExecutor.app 拖进「应用程序」。若被系统拦截，在系统设置的「隐私与安全性」中允许打开。包内含 Apple Silicon 与 Intel 两个架构。"
+              echo "macOS：下载不带 -dSYM 后缀的 .zip，解压后把 MenuBarExecutor.app 拖进「应用程序」。若被系统拦截，在系统设置的「隐私与安全性」中允许打开。包内含 Apple Silicon 与 Intel 两个架构。带 -dSYM 的包只用于崩溃日志符号化，普通用户不用下载。"
             } >> notes.md
             gh release create "$TAG" "${files[@]}" \
               --title "$TAG" \
