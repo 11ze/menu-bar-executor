@@ -1,0 +1,26 @@
+<!-- @dsCard group="Status" height=150 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Tag — preview</title>
+<style>
+  html,body{margin:0}
+  body{background:var(--surface);color:var(--text);font:400 13px/1.5 var(--font-sans);padding:var(--space-16)}
+  .row{display:flex;align-items:center;gap:var(--space-8);flex-wrap:wrap}
+  .cap{font:400 11px/16px var(--font-sans);color:var(--muted);margin:0 0 var(--space-8)}
+  .row+.cap{margin-top:var(--space-16)}
+  .tag{font:400 12px/18px var(--font-sans);color:var(--muted);background:var(--subtle);border:1px solid transparent;border-radius:var(--radius-4);padding:var(--space-3) var(--space-5);white-space:nowrap}
+  .tag.paused{background:transparent;border:1px dashed var(--line);font-size:11px}
+  .tag.hidden-badge{background:var(--subtle);font-size:11px;color:var(--muted)}
+  .tag.fail{background:transparent;border:0;color:var(--failure);font-weight:500;padding:0}
+  .tag.ok{background:transparent;border:0;color:var(--success);font-weight:500;padding:0}
+</style>
+</head>
+<body>
+  <p class="cap">自动执行状态：正常、命令隐藏后暂停、随所属分组暂停</p>
+  <div class="row"><span class="tag">自动执行</span><span class="tag paused">自动执行 · 已暂停</span><span class="tag paused">自动执行 · 随组暂停</span><span class="tag hidden-badge">已隐藏</span></div>
+  <p class="cap">执行结果只用文字补充颜色，不只靠色相</p>
+  <div class="row"><span class="tag ok">执行成功</span><span class="tag fail">失败</span><span class="tag fail">执行失败</span></div>
+</body>
+</html>

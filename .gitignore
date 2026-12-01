@@ -37,13 +37,3 @@ Logs/
 
 .zcode/
 
-# Artideck：仅跟踪正式交互原型及其忽略规则
-/.artideck/*
-!/.artideck/.gitignore
-!/.artideck/artifacts/
-/.artideck/artifacts/*
-!/.artideck/artifacts/html/
-/.artideck/artifacts/html/*
-!/.artideck/artifacts/html/menu-bar-executor/
-/.artideck/artifacts/html/menu-bar-executor/*
-!/.artideck/artifacts/html/menu-bar-executor/index.html

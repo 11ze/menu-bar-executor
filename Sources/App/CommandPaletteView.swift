@@ -225,7 +225,7 @@ struct CommandPaletteRow: View {
                                     CommandPaletteWindowController.shared.closeIfInactive()
                                 }
                             }
-                    } else { resultLabel(result).frame(width: resultWidth(for: result.text, in: geometry.size.width, canView: result.canView, isLoading: result.isLoading), alignment: .trailing) }
+                    } else { resultLabel(result, selected: isSelected).frame(width: resultWidth(for: result.text, in: geometry.size.width, canView: result.canView, isLoading: result.isLoading), alignment: .trailing) }
                 }
                 if displayIndex <= PaletteConfig.maxQuickSelectCount { Text("⌘\(displayIndex)").font(.system(size: 11)).foregroundColor(InterfaceStyle.muted) }
             }
@@ -252,7 +252,7 @@ struct CommandPaletteRow: View {
         showingResult = true
     }
 
-    private func resultLabel(_ result: RowResultDisplay) -> some View {
+    private func resultLabel(_ result: RowResultDisplay, selected: Bool) -> some View {
         HStack(spacing: 6) {
             if result.isLoading {
                 ProgressView()
@@ -264,7 +264,7 @@ struct CommandPaletteRow: View {
             }
             Text(result.text.replacingOccurrences(of: "\n", with: " "))
                 .font(.system(size: 12, design: .monospaced))
-                .foregroundColor(result.isLoading ? InterfaceStyle.muted : InterfaceStyle.text)
+                .foregroundColor(result.isLoading ? InterfaceStyle.muted : InterfaceStyle.resultText(selected: selected))
                 .lineLimit(1)
         }.help(result.text)
     }
@@ -365,7 +365,7 @@ final class PaletteResultButton: NSButton {
     private func updateViewingHint() {
         attributedTitle = NSAttributedString(string: resultText, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-            .foregroundColor: showsViewingHint ? viewingHintColor : NSColor(InterfaceStyle.text)
+            .foregroundColor: showsViewingHint ? viewingHintColor : NSColor(InterfaceStyle.resultText(selected: resultSelected))
         ])
         needsDisplay = true
     }

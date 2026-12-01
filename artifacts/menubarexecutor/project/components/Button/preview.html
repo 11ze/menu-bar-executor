@@ -1,0 +1,48 @@
+<!-- @dsCard group="Actions" height=150 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Button — preview</title>
+<style>
+  html,body{margin:0}
+  body{background:var(--surface);color:var(--text);font:400 13px/1.5 var(--font-sans);padding:var(--space-16)}
+  .row{display:flex;flex-wrap:wrap;gap:var(--space-8);align-items:center}
+  .cap{font:400 11px/16px var(--font-sans);color:var(--muted);margin:var(--space-12) 0 var(--space-6)}
+  .btn{font:500 12px/18px var(--font-sans);height:32px;padding:0 var(--space-11);border:1px solid var(--line);border-radius:var(--radius-7);background:var(--surface);color:var(--text);cursor:pointer;white-space:nowrap}
+  .btn:hover{background:var(--selection);color:var(--accent-text)}
+  .btn:focus-visible{outline:2px solid var(--accent-text);outline-offset:0}
+  .btn:disabled{opacity:.4;cursor:default;background:var(--surface);color:var(--muted);border-color:var(--line)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-accent)}
+  .btn.primary:hover{background:var(--accent-pressed);border-color:var(--accent-pressed);color:var(--on-accent)}
+  .btn.quiet{background:transparent;border-color:transparent;color:var(--muted)}
+  .btn.quiet:hover{background:var(--subtle);color:var(--text)}
+  .btn.danger{background:transparent;border-color:transparent;color:var(--failure)}
+  .btn.danger:hover{background:var(--selection);color:var(--failure)}
+  .spec{display:inline-flex;align-items:center;height:32px;padding:0 var(--space-11);border:1px solid var(--line);border-radius:var(--radius-7);font:500 12px/18px var(--font-sans)}
+  .spec.hover{background:var(--selection);color:var(--accent-text)}
+  .spec.focus{outline:2px solid var(--accent-text);outline-offset:0}
+  .spec.disabled{opacity:.4;color:var(--muted)}
+</style>
+</head>
+<body>
+  <div class="cap">按钮层级：一个视图里只有一个 primary</div>
+  <div class="row">
+    <button class="btn primary">保存命令</button>
+    <button class="btn">取消</button>
+    <button class="btn">重新执行</button>
+  </div>
+  <div class="cap">行内操作：试跑、删除、禁用</div>
+  <div class="row">
+    <button class="btn quiet">▶ 试跑</button>
+    <button class="btn danger">删除命令…</button>
+    <button class="btn" disabled>清除</button>
+  </div>
+  <div class="cap">状态：悬停 / 键盘焦点 / 禁用，圆角与尺寸不变</div>
+  <div class="row">
+    <span class="spec hover">悬停</span>
+    <span class="spec focus">焦点</span>
+    <span class="spec disabled">禁用</span>
+  </div>
+</body>
+</html>

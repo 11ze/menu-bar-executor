@@ -1,0 +1,33 @@
+<!-- @dsCard group="Window" height=140 width=900 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WindowHeader — preview</title>
+<style>
+  html,body{margin:0}
+  body{background:var(--canvas);padding:var(--space-16);font:400 13px/1.5 var(--font-sans)}
+  .window{max-width:900px;border:1px solid var(--line);border-radius:var(--radius-15);overflow:hidden;background:var(--surface);box-shadow:var(--shadow-window)}
+  .bar{display:flex;align-items:center;gap:var(--space-20);height:55px;padding:0 var(--space-19);background:var(--material);border-bottom:1px solid var(--line)}
+  .traffic{display:flex;gap:var(--space-7);flex:none}
+  .traffic i{width:11px;height:11px;border-radius:50%;background:var(--traffic-close)}
+  .traffic i:nth-child(2){background:var(--traffic-minimize)}
+  .traffic i:nth-child(3){background:var(--traffic-zoom)}
+  h1{margin:0;font:600 13px/20px var(--font-sans)}
+  .tabs{display:flex;gap:2px;padding:var(--space-3);margin-left:auto;background:var(--chrome);border-radius:var(--radius-8)}
+  .tabs button{border:0;padding:var(--space-4) var(--space-22);min-height:26px;border-radius:var(--radius-6);background:transparent;color:var(--muted);font:400 12px/18px var(--font-sans);cursor:pointer}
+  .tabs button.active{background:var(--surface);color:var(--text);box-shadow:var(--shadow-tab)}
+  .body{padding:var(--space-20);color:var(--muted);font:400 12px/18.6px var(--font-sans)}
+</style>
+</head>
+<body>
+  <div class="window">
+    <header class="bar">
+      <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+      <h1>设置</h1>
+      <div class="tabs" role="tablist"><button class="active" role="tab" aria-selected="true">命令</button><button role="tab" aria-selected="false">通用</button></div>
+    </header>
+    <div class="body">标题区高 55，贴住窗口顶边；标签槽用 chrome 底，选中项 surface 底并浮起 1px。</div>
+  </div>
+</body>
+</html>

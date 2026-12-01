@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - .artideck/artifacts/html/menu-bar-executor/**
+      - site/**
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -31,6 +31,6 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: .artideck/artifacts/html/menu-bar-executor
+          path: site
       - uses: actions/deploy-pages@v4
         id: deployment

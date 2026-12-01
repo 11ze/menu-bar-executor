@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 与 .ryugi/artifacts/html/menu-bar-executor/index.html 的表面、文字和分隔线角色对应。
+/// 与 site/ 演示页（tokens.css 与 app.css）的表面、文字和分隔线角色对应。
 enum InterfaceStyle {
     static let surface = color(light: 0xfdfdfe, dark: 0x292b30)
     static let chrome = color(light: 0xeff1f4, dark: 0x25272c)
@@ -11,6 +11,8 @@ enum InterfaceStyle {
     static let muted = color(light: 0x626772, dark: 0xacb1ba)
     static let selectedText = color(light: 0x0068e8, dark: 0x83b9ff)
     static let selectedRowText = color(light: 0x005ecb, dark: 0x83b9ff)
+    /// 选中行里有输出的自动执行结果与名称同色。
+    static func resultText(selected: Bool) -> Color { selected ? selectedRowText : text }
     static let selection = color(light: 0xe4edfa, dark: 0x30455f)
     static let accent = Color(red: 0, green: 0.408, blue: 0.91)
 

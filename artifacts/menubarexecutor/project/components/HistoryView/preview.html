@@ -1,0 +1,81 @@
+<!-- @dsCard group="History" height=440 width=960 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>HistoryView — preview</title>
+<style>
+  html,body{margin:0}
+  body{background:var(--canvas);padding:var(--space-16);font:400 13px/1.5 var(--font-sans);color:var(--text)}
+  .window{max-width:960px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-15);overflow:hidden;box-shadow:var(--shadow-window)}
+  .bar{height:55px;display:flex;align-items:center;gap:var(--space-20);padding:0 var(--space-19);background:var(--material);border-bottom:1px solid var(--line)}
+  .traffic{display:flex;gap:var(--space-7)}
+  .traffic i{width:11px;height:11px;border-radius:50%;background:var(--traffic-close)}
+  .traffic i:nth-child(2){background:var(--traffic-minimize)}
+  .traffic i:nth-child(3){background:var(--traffic-zoom)}
+  h1{margin:0;font:600 13px/20px var(--font-sans)}
+  .toolbar{display:flex;align-items:center;gap:var(--space-12);padding:var(--space-15) var(--space-20);background:var(--material);border-bottom:1px solid var(--line)}
+  .search{display:flex;align-items:center;gap:var(--space-9);height:34px;padding:0 var(--space-12);border:1px solid var(--line);border-radius:var(--radius-8);background:var(--surface);flex:1;min-width:0}
+  .search input{flex:1;min-width:0;border:0;padding:0;background:transparent;font:400 12px/18px var(--font-sans);color:var(--text);outline:none}
+  .search input::placeholder{color:var(--muted)}
+  .glyph{width:11px;height:11px;border:1.7px solid var(--muted);border-radius:50%;position:relative;flex:none}
+  .glyph::after{content:"";position:absolute;width:5px;height:1.7px;background:var(--muted);right:-4px;bottom:-1px;transform:rotate(45deg)}
+  .only{display:flex;align-items:center;gap:var(--space-7);font:400 12px/18px var(--font-sans);color:var(--text)}
+  .only input{accent-color:var(--accent)}
+  button{height:26px;padding:0 var(--space-8);border:1px solid transparent;border-radius:var(--radius-7);background:transparent;color:var(--text);font:400 12px/18px var(--font-sans);cursor:pointer}
+  button:hover{background:var(--selection);color:var(--accent-text)}
+  button.bordered{border-color:var(--line);background:var(--surface)}
+  .body{display:grid;grid-template-columns:280px minmax(0,1fr);height:320px}
+  .list{padding:var(--space-8);background:var(--material);border-right:1px solid var(--line);overflow:auto}
+  .item{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:var(--radius-8);padding:var(--space-12) var(--space-12);margin-bottom:var(--space-3);cursor:pointer}
+  .item.active{background:var(--selection)}
+  .item.active .name{color:var(--selected-text)}
+  .item strong{display:flex;align-items:center;gap:var(--space-8);font:500 12px/18px var(--font-sans);overflow:hidden}
+  .item .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .item .fail{flex:none;font:500 12px/18px var(--font-sans);color:var(--failure)}
+  .item time{display:block;margin:var(--space-7) 0 0 var(--space-14);font:400 12px/18px var(--font-sans);color:var(--muted)}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--success);flex:none}
+  .dot.failed{background:var(--failure)}
+  .detail{padding:var(--space-24);overflow:auto}
+  .detail .top{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-12)}
+  h2{margin:0;font:600 18px/27px var(--font-sans);letter-spacing:-.4px}
+  .meta{display:flex;gap:var(--space-12);margin-top:var(--space-9);font:400 12px/18px var(--font-sans);color:var(--muted)}
+  .meta .ok{color:var(--success)}
+  .label-row{display:flex;align-items:center;justify-content:space-between;margin:var(--space-20) 0 var(--space-8)}
+  .label-row h3{margin:0;font:500 12px/18px var(--font-sans)}
+  pre{margin:0;padding:var(--space-12) var(--space-15);border:1px solid var(--line);border-radius:var(--radius-7);background:var(--subtle);font:400 12px/21.6px var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+  .out{max-height:110px;overflow:auto;margin-top:var(--space-8)}
+  .foot{display:flex;align-items:center;justify-content:space-between;padding:var(--space-10) var(--space-20);background:var(--chrome);border-top:1px solid var(--line);font:400 12px/18px var(--font-sans);color:var(--muted)}
+</style>
+</head>
+<body>
+  <div class="window">
+    <header class="bar"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><h1>执行历史</h1></header>
+    <div class="toolbar">
+      <div class="search"><span class="glyph"></span><input value="docker" aria-label="搜索命令名称"></div>
+      <label class="only"><input type="checkbox">仅失败</label>
+      <button class="bordered">清空历史</button>
+    </div>
+    <div class="body">
+      <div class="list">
+        <button class="item active"><strong><i class="dot"></i><span class="name">启动本地开发环境</span></strong><time>今天 10:42:08</time></button>
+        <button class="item"><strong><i class="dot failed"></i><span class="name">刷新 DNS 缓存</span><span class="fail">失败</span></strong><time>今天 10:38:51</time></button>
+        <button class="item"><strong><i class="dot"></i><span class="name">启动 Docker 服务</span></strong><time>今天 10:37:22</time></button>
+        <button class="item"><strong><i class="dot"></i><span class="name">显示隐藏文件</span></strong><time>昨天 18:06:34</time></button>
+      </div>
+      <article class="detail">
+        <div class="top">
+          <div><h2>启动本地开发环境</h2><div class="meta"><span class="ok">执行成功</span><time>今天 10:42:08</time></div></div>
+          <button class="bordered">↻ 重新执行</button>
+        </div>
+        <div class="label-row"><h3>执行内容</h3><button>复制命令</button></div>
+        <pre>docker compose up -d</pre>
+        <div class="label-row"><h3>输出结果</h3><button>复制输出</button></div>
+        <pre class="out">Container workspace-db  Started
+Container workspace-app  Started</pre>
+      </article>
+    </div>
+    <footer class="foot"><span>4 条记录</span><span>最近 100 条 · 不含自动执行</span></footer>
+  </div>
+</body>
+</html>

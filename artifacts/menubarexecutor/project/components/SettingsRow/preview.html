@@ -1,0 +1,54 @@
+<!-- @dsCard group="Settings" height=300 width=700 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SettingsRow — preview</title>
+<style>
+  html,body{margin:0}
+  body{background:var(--subtle);color:var(--text);font:400 13px/1.5 var(--font-sans);padding:var(--space-16)}
+  h3{margin:0 0 var(--space-6) var(--space-4);font:550 12px/18px var(--font-sans);color:var(--muted)}
+  .box{border:1px solid var(--line);border-radius:var(--radius-11);background:var(--surface);padding:0 var(--space-16)}
+  .setting{display:flex;align-items:center;justify-content:space-between;gap:var(--space-24);min-height:52px;padding:var(--space-8) 0}
+  .setting+.setting{border-top:1px solid var(--line)}
+  .setting .txt{min-width:0}
+  .setting .name{font:550 12px/18px var(--font-sans)}
+  .setting p{margin:var(--space-3) 0 0;font:400 12px/18.6px var(--font-sans);color:var(--muted)}
+  .ctl{display:flex;align-items:center;gap:var(--space-8);flex:none}
+  button{height:26px;padding:0 var(--space-11);border:1px solid var(--line);border-radius:var(--radius-7);background:var(--surface);color:var(--text);font:400 12px/18px var(--font-sans);cursor:pointer}
+  button:hover{background:var(--selection);color:var(--accent-text)}
+  button.quiet{border-color:transparent;background:transparent;color:var(--muted);padding:0 var(--space-8)}
+  button.quiet:hover{background:var(--subtle);color:var(--text)}
+  button.mono{font:400 12px/18px var(--font-mono)}
+  select{height:26px;padding:0 var(--space-8);border:1px solid var(--line);border-radius:var(--radius-7);background:var(--surface);color:var(--text);font:400 12px/18px var(--font-sans)}
+  .switch{width:31px;height:19px;padding:var(--space-2);border:0;border-radius:var(--radius-pill);background:var(--switch-off);cursor:pointer;flex:none;display:block}
+  .switch::before{content:"";display:block;width:15px;height:15px;border-radius:50%;background:var(--on-accent);box-shadow:var(--shadow-knob)}
+  .switch[aria-checked="true"]{background:var(--accent)}
+  .switch[aria-checked="true"]::before{margin-left:12px}
+  .switch[aria-checked="true"]:hover{background:var(--accent-pressed)}
+  .path-row{display:flex;align-items:center;justify-content:space-between;gap:var(--space-12);padding:var(--space-10) 0;border-top:1px solid var(--line)}
+  .path{font:400 12px/18px var(--font-mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+</head>
+<body>
+  <h3>呼出与输入</h3>
+  <div class="box">
+    <div class="setting">
+      <div class="txt"><div class="name">全局快捷键</div><p>在任何应用中打开或关闭命令面板。</p></div>
+      <div class="ctl"><button class="mono">⌃⌥Space</button><button class="quiet">清除</button></div>
+    </div>
+    <div class="setting">
+      <div class="txt"><div class="name">面板输入法</div><p>打开时切换，关闭后恢复原输入法。</p></div>
+      <div class="ctl"><select aria-label="面板输入法"><option>不切换</option><option>ABC</option><option>简体拼音</option></select></div>
+    </div>
+    <div class="setting">
+      <div class="txt"><div class="name">登录时启动</div><p>登录 macOS 后自动在菜单栏运行。</p></div>
+      <div class="ctl"><button class="switch" role="switch" aria-checked="true" aria-label="登录时启动"></button></div>
+    </div>
+    <div class="path-row">
+      <span class="path">~/.config/menu-bar-executor/settings.json</span>
+      <button class="quiet">在 Finder 中显示</button>
+    </div>
+  </div>
+</body>
+</html>

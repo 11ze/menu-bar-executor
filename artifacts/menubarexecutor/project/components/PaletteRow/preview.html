@@ -1,0 +1,46 @@
+<!-- @dsCard group="Command palette" height=232 width=640 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PaletteRow — preview</title>
+<style>
+  html,body{margin:0}
+  body{background:var(--surface);color:var(--text);font:400 13px/1.5 var(--font-sans);padding:var(--space-16)}
+  .cap{font:400 11px/16px var(--font-sans);color:var(--muted);margin:0 0 var(--space-8)}
+  .list{width:600px;max-width:100%;padding:var(--space-9) var(--space-8) var(--space-12);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-15)}
+  .group-label{font:500 12px/18px var(--font-sans);color:var(--muted);padding:var(--space-10) var(--space-12) var(--space-7)}
+  .prow{display:flex;align-items:center;gap:var(--space-8);height:36px;padding-right:var(--space-10);border-radius:var(--radius-7)}
+  .prow.hover{background:var(--subtle)}
+  .prow.selected{background:var(--selection)}
+  .execute{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:transparent;text-align:left;height:36px;padding:0 0 0 var(--space-20);font:400 13px/20px var(--font-sans);color:inherit;cursor:pointer}
+  .prow.selected .execute{color:var(--selected-text)}
+  .prow .result{display:flex;align-items:center;gap:var(--space-6);height:36px;margin-left:auto;padding:0 var(--space-2);border:0;background:transparent;color:var(--text);font:400 12px/18px var(--font-mono);min-width:17px}
+  .prow .result.can-view{cursor:pointer}
+  .prow .result.can-view::after{content:"";width:6px;height:6px;border-top:1.5px solid currentColor;border-right:1.5px solid currentColor;transform:rotate(45deg);opacity:0}
+  .prow .result.can-view:hover,.prow.selected .result.can-view{color:var(--accent-text)}
+  .prow .result.can-view:hover::after{opacity:1}
+  .result span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--success);flex:none}
+  .dot.failed{background:var(--failure)}
+  .dot.loading{width:10px;height:10px;background:transparent;border:1.5px solid var(--line);border-top-color:var(--muted);animation:spin var(--motion-spin) linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  kbd{font:400 11px/16px var(--font-sans);color:var(--muted);border:1px solid transparent;border-radius:var(--radius-4);padding:var(--space-2) var(--space-5);white-space:nowrap}
+  mark{background:transparent;color:var(--accent-text);font-weight:500}
+  .prow.selected mark{color:var(--selected-text)}
+</style>
+</head>
+<body>
+  <p class="cap">命令面板行：选中、悬停、自动执行输出、失败、加载、无输出</p>
+  <div class="list">
+    <div class="group-label">状态速览</div>
+    <div class="prow selected"><button class="execute"><mark>当前 IP 地址</mark></button><div class="result can-view"><i class="dot"></i><span>192.168.31.108</span></div><kbd>⌘1</kbd></div>
+    <div class="prow"><button class="execute">查看 Git 分支</button><div class="result can-view"><i class="dot"></i><span>main</span></div><kbd>⌘2</kbd></div>
+    <div class="group-label">开发工具</div>
+    <div class="prow hover"><button class="execute">启动 Docker 服务</button></div>
+    <div class="prow"><button class="execute">刷新 DNS 缓存</button><div class="result"><i class="dot failed"></i><span>执行失败</span></div><kbd>⌘4</kbd></div>
+    <div class="prow"><button class="execute">启动本地开发环境</button><div class="result"><i class="dot loading"></i><span>正在执行…</span></div><kbd>⌘5</kbd></div>
+    <div class="prow"><button class="execute">清理 Xcode 缓存</button><div class="result"><i class="dot"></i><span>无输出</span></div><kbd>⌘6</kbd></div>
+  </div>
+</body>
+</html>

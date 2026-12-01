@@ -1,6 +1,6 @@
 # MenuBarExecutor 界面规范与验收
 
-软件界面与 Ryugi 交互原型 `.artideck/artifacts/html/menu-bar-executor/index.html` 保持一致。GitHub Pages 发布同一份文件，作为面向外部用户的产品交互演示页（展示 main 分支最新版本，不保证与已发布的原生版本同步）。原生实现按窗口内部布局对齐；网页外部的左侧常驻导航、演示画布、菜单栏情境条、底部快捷体验条和下载入口均不属于软件界面。旧设计稿已移除。
+软件界面与交互演示页 `site/index.html` 保持一致。GitHub Pages 直接发布 `site/` 目录，作为面向外部用户的产品演示页（展示 main 分支最新版本，不保证与已发布的原生版本同步）。原生实现按窗口内部布局对齐；页面外壳——顶部导航、首屏文案、章节编号、试一试按钮、页脚与下载入口——均不属于软件界面。
 
 同步原则：优先使用稳定的原生控件与 `InterfaceStyle.swift` 中已收口的复用基元（如 `ToolbarSearchField`、`InterfaceTextField`、统一按钮样式与 `WindowHeader`）。若某处样式在 macOS 原生实现中需要脆弱的 `NSCell` 魔改或高风险桥接，在界面美观的前提下，允许设计稿向原生实际形态妥协并同步更新，始终保持原型与软件一致。硬检查项：所有可点控件留白必须纳入点击命中区；所有桥接输入框必须做中文 `hasMarkedText()` 保护。编辑表单单行输入框聚焦统一使用 1px 蓝色边框（原生 `InterfaceTextField` 与原型 `.field input:focus` 保持一致）。
 
@@ -9,23 +9,24 @@
 在仓库根目录执行：
 
 ```bash
-python3 -m http.server 4311 --directory .artideck/artifacts/html/menu-bar-executor
+python3 -m http.server 4311 --directory site
 ```
 
-访问 <http://localhost:4311/>。CSS、JS 内联在 `index.html` 中，无外部字体、图片、脚本或构建依赖。只修改这份原型，不维护发布副本。
+访问 <http://localhost:4311/>。`site/` 是纯静态目录：`index.html`、`tokens.css`（设计系统生成）、`app.css`、`app.js`。没有外部字体、图片、构建步骤或发布副本。
 
 ## 设计来源与范围
 
 - `Sources/App/Views/InterfaceStyle.swift`：surface、chrome、subtle、material、line、text、muted、selection 配色角色及深浅色值，与 HTML 设计稿一致。
+- `artifacts/menubarexecutor/project/tokens.json`：设计系统令牌（颜色、字阶、间距、圆角、阴影、动效），本地 Open Artifact 产物，未纳入版本库。`site/tokens.css` 是它生成结果的前三块（用 `scripts/sync-tokens.sh` 同步），原生使用同名的 `InterfaceStyle` 角色；三处值必须一致。
 - `Sources/App/CommandPaletteView.swift`、`Views/CommandsListView.swift`、`Views/CommandEditorView.swift`、`Views/GeneralSettingsView.swift`、`Views/HistoryView.swift`：功能和字段边界。
 
-五个导览入口覆盖命令面板、命令管理、命令编辑、通用设置、执行历史。应用内设置仍分为“命令 / 通用”两个标签；左侧常驻导航、重置示例、主题切换、下载按钮、模拟菜单栏锚点与画布底部试一试条仅用于对外展示与体验，不改动应用窗口内部界面。
+页面按 01–05 五节依次展示命令面板、命令管理、命令编辑、通用设置与执行历史；顶部导航可跳转，每节下方有「试一试」按钮与状态开关。重置示例、主题切换、下载入口与页脚仅用于对外展示，不改动应用窗口内部界面。
 
-展示页整体是一个应用外壳：左侧 238px 常驻导航（浅色 `#f1f2f5`、深色 `#191a1d`），右侧上方 42px 工具条，下方演示画布配微弱点阵（浅色 `#eceef2`、深色 `#0f1013`）。窗口在画布中垂直居中，模拟菜单栏条与窗口顶部连成一体。浅色窗口阴影去除绿色调，使应用窗口成为主体。背景与导航不属于软件界面。应用内保留系统蓝、系统中文字体和等宽命令文字，用列表分隔线与材质层次组织信息；未增加软件设置或数据字段。
+页面结构：吸顶 masthead（标记、五个锚点、重置、主题、下载）；首屏两栏，左侧编号/标题/说明/快捷键/下载，右侧模拟菜单栏条 + 命令面板；02–05 每节为「编号 + 标题 + 说明 → 窗口 → 试一试」。窗口直接落在 `--work` 页面底色上，靠 1px `--panel-outline` 与 `--shadow-window` 区分层次，不再有常驻侧栏、点阵画布与底部体验条。应用窗口内部保留系统蓝、系统中文字体和等宽命令文字，用列表分隔线与材质层次组织信息；未增加软件设置或数据字段。
 
 ## 尺寸与风格
 
-以下尺寸、配色、线框和字号同步用于 HTML 设计稿与原生应用；审稿页外部背景和导航不属于应用界面。
+以下尺寸、配色、线框和字号同步用于演示页与原生应用；页面外壳的背景、导航与说明文字不属于应用界面。
 
 - 命令面板默认宽度由 560px 调到 600px；列表仍最高 410px，矮视口下进一步收缩，为搜索区、底栏和上下各 20px 留白预留高度。搜索区与底栏保持原尺寸。少量内容时面板收缩，命令较多时仅列表滚动，1000px 高视口的示例数据下面板总高约 503px。
 - 命令管理与通用设置默认 900 × 640px；执行历史默认 960 × 680px；编辑窗口与弹出表单宽 620px，表单最大高 740px，并受视口高度限制。窄视口仍按可用宽度收缩。
@@ -82,6 +83,33 @@ python3 -m http.server 4311 --directory .artideck/artifacts/html/menu-bar-execut
   - 执行历史详情页顶部右侧增加「重新执行」按钮（优先按当前配置补全工作目录与执行选项，完成后自动选中新记录），「执行内容」改为与输出结果一致的浅底圆角代码块并附「复制命令」按钮；左侧选中项标题改用 `selectedRowText`；点击系统执行完成/失败通知直达执行历史并自动定位该条记录。
 - **细节质感**：命令面板外缘增加 1px 半透明轮廓描边（`InterfaceStyle.panelBorder`），自动执行加载态改用紧凑动态加载指示器；通用设置配置文件路径提升至 12pt 并在右侧增加「在 Finder 中显示」。
 
+## 演示页结构（2026-12-02 重做）
+
+`site/` 是唯一原型源，也是 Pages 的发布目录：`index.html`、`tokens.css`、`app.css`、`app.js` 四个文件，纯静态、无构建。
+
+- 吸顶 masthead：`›_` 标记、五个锚点（面板 / 管理 / 编辑 / 设置 / 历史）、重置示例、深浅色切换、下载。
+- 首屏（01 命令面板）两栏：左侧编号、标题、说明、快捷键与下载按钮，右侧模拟菜单栏条 + 命令面板；下方一条「试一试」与自动执行状态切换。
+- 02–05 各节统一为「编号 + 标题 + 说明 → 窗口 → 试一试」。窗口保持原生尺寸（600 / 900 / 620 / 900 / 960）；容器不够宽时按容器收缩，500 及以下沿用窗口内部的 600 断点重排。
+- 页面底色 `--work`，窗口直接落在底色上，用 `--panel-outline` 与 `--shadow-window` 区分层次；不再有常驻侧栏、点阵画布与底部体验条。
+- 主题只切根元素的 `data-theme`，页面与窗口共用同一套令牌，没有页面专用色。
+
+验收：1280 与 760 宽度下五节完整、窗口不横向溢出；500 宽度下窗口收缩到容器内且内部重排；深浅色各看一遍；`Tests/PrototypeInputTests.html` 四项 PASS。
+
+## 令牌与单一真源
+
+配色、字阶、间距、圆角与阴影只在设计系统的 `tokens.json` 里定义，由它生成 `tokens.css`；消费方有两个：
+
+- **演示页**：`site/tokens.css` 是生成结果的前三块（`:root`、`[data-theme="dark"]` 与间距/圆角/动效），由 `scripts/sync-tokens.sh` 从设计系统覆盖；`index.html` 用 `<link>` 引入。`site/app.css` 只引用 `var(--…)`，字面色值只出现在令牌文件里。设计系统缺失时脚本会报错，页面本身仍可运行。
+- **原生**：`Sources/App/Views/InterfaceStyle.swift` 的颜色角色与令牌同名同值。圆角、间距在原生仍写具体数值，用于和页面逐点对齐。
+
+变量名：`--surface`、`--chrome`、`--subtle`、`--material`、`--line`、`--text`、`--muted`、`--accent`、`--accent-pressed`、`--accent-text`、`--selected-text`、`--selection`、`--on-accent`、`--success`、`--failure`、`--switch-off`、`--panel-outline`、交通灯三色、页面底色 `--work`。阴影：`--shadow-window`、`--shadow-popover`、`--shadow-tab`、`--shadow-knob`、`--shadow-accent`、`--shadow-toast`。等宽字体为 `--font-mono`。设计系统里保留 `--desktop`、`--rail`、`--canvas`、`--canvas-dot`，演示页已不再引用；页面底色用 `--work`，`color-scheme` 写在 `app.css`。
+
+改色顺序固定：改设计系统的 `tokens.json` → 重新生成 `tokens.css` → 运行 `scripts/sync-tokens.sh` 覆盖 `site/tokens.css` → 同步 `InterfaceStyle.swift`。只改其中一处会让演示页、原生、设计系统分叉。
+
+命令面板选中行里有输出的自动执行结果与名称同色（`selectedRowText`），不再只在悬停或聚焦时变色；悬停与聚焦仅显示右箭头。原生同步在 `CommandPaletteRow.resultLabel` 与 `PaletteResultButton.updateViewingHint`。
+
+验证：重做后的演示页在 1280 / 760 / 500 宽度与深浅色下逐节截图检查；`Tests/PrototypeInputTests.html` 四项 PASS。
+
 ## 原型边界
 
 示例数据只保存在当前页面内存，刷新恢复。点击执行只生成示例历史，不启动任何进程；示例中的清理等命令也不会运行。自动执行状态为预览，不生成历史。
@@ -119,7 +147,7 @@ python3 -m http.server 4311 --directory .artideck/artifacts/html/menu-bar-execut
 
 原生仅调整首次打开的默认尺寸，保留用户保存的面板尺寸及本次运行中手动调整的设置、历史窗口尺寸；设置和历史内容最小 640 × 420，面板保留最小 360 × 250、最大 800 × 1000。默认面板在屏幕可用高度内预留上下共 40 点，用户调整过的面板仍可使用完整可用高度。搜索、选择和滚动不加动画。原生保留系统窗口按钮、文本输入、目录选择、快捷键录制、输入法列表和系统确认对话框，不复制浏览器的虚拟文件操作或审稿工具。
 
-1. 命令面板搜索区高 48 点、字号 15 点、左右留白 16 点；输入前后及显示清空按钮时高度一致，文字居中且不裁切。设置与历史窗口的标题区贴住窗口顶边，高 55 点，不再叠加系统标题栏的空白。通用设置在默认 900 × 640 下三组完整可见。深浅色分别检查四个窗口、编辑 sheet 和结果浮层，对照 `index.html` 的同名界面。检查正常尺寸、最小宽度、最小高度和二者组合，确认工具栏与底栏固定，长名称和输出能正确截断或滚动。
+1. 命令面板搜索区高 48 点、字号 15 点、左右留白 16 点；输入前后及显示清空按钮时高度一致，文字居中且不裁切。设置与历史窗口的标题区贴住窗口顶边，高 55 点，不再叠加系统标题栏的空白。通用设置在默认 900 × 640 下三组完整可见。深浅色分别检查四个窗口、编辑 sheet 和结果浮层，对照 `site/index.html` 的同名界面。检查正常尺寸、最小宽度、最小高度和二者组合，确认工具栏与底栏固定，长名称和输出能正确截断或滚动。
 2. 用不含副作用的临时命令验证键盘上下选择、回车、⌘1 至 ⌘9、鼠标高亮、清空搜索。中文组词期间回车确认候选，第二次回车才执行；方向键、Esc、Tab 先交给输入法。
 3. 验证有输出的自动执行结果可查看和复制，不增加历史；无输出和加载不提供空入口。浮层 Esc 只关闭浮层。结果靠右，长结果向左使用标题之外的剩余宽度，与标题保留 12 点间隔；优先显示完整标题，结果保留开头、超出部分在右侧显示省略号。分别在 360、600、800 点宽度下检查短标题配长结果、长标题配长结果、短结果和多行结果；悬停或 Tab 聚焦有输出的结果时，显示右箭头与变色但没有文字下划线，原文中的 `_` 保留；长标题占满时，结果可能只剩状态标记，仍可点击查看。
 4. 验证设置标签和编辑按钮的全部留白可点击，编辑后取消删除仍保留草稿，命令首尾空白原样保存。保存、目录选择、分组拖拽排序/改名/确认删除、组内拖拽与跨组拖入、历史复制和清空均正常工作。
@@ -129,8 +157,8 @@ python3 -m http.server 4311 --directory .artideck/artifacts/html/menu-bar-execut
 
 在线地址：<https://11ze.github.io/menu-bar-executor/>。
 
-`.github/workflows/pages.yml` 将 `.artideck/artifacts/html/menu-bar-executor` 直接交给 `actions/upload-pages-artifact`，不复制或另写一份原型。该目录内只跟踪 `index.html`；Artideck 配置、批注、评审画板和运行状态不进入发布源。Pages 运行不依赖 Artideck 服务或 Cloud 账号。
+`.github/workflows/pages.yml` 把 `site/` 目录直接交给 `actions/upload-pages-artifact`，不复制、不构建。目录里只有 `index.html`、`tokens.css`、`app.css`、`app.js`。Pages 运行不依赖任何本地服务或账号。
 
-修改原型后，用 Ryugi 检查并执行上面的交互验收。原型或工作流变更推送到 `main` 后自动发布，也可手动运行 Deploy design preview。未提交、未推送的本地修改不会出现在 Pages。
+修改页面后，用本地静态服务器执行上面的交互验收。`site/` 或工作流变更推送到 `main` 后自动发布，也可手动运行 Deploy design preview。未提交、未推送的本地修改不会出现在 Pages。
 
 仓库 Settings → Pages → Build and deployment → Source 应为 GitHub Actions。发布后核对在线 HTML 与发布提交中的原型内容一致，并检查五个页面、深浅色、搜索、编辑和结果浮层。出现问题时，恢复此前可用的原型或工作流并重新发布；不涉及应用配置或业务数据迁移。
