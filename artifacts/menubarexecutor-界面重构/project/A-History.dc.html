@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>A · 执行历史</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+a:hover{color:var(--accent-text)}
+button{font:inherit;cursor:default}
+input::placeholder{color:var(--muted);opacity:1}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+:root{
+  --stage:#E9EBEF;--surface:#FDFDFE;--material:#F6F8FB;--chrome:#EFF1F4;--subtle:#F5F6F8;
+  --line:#DCE0E6;--line-strong:#C9CFD8;--text:#24262B;--muted:#626772;
+  --accent:#0068E8;--accent-text:#0068E8;--selected:#E4EDFA;--selected-border:#C9DCF7;--selected-text:#005ECB;
+  --on-accent:#FFFFFF;--success:#167A43;--failure:#C9372A;
+  --panel-border:rgba(15,23,42,.14);
+  --shadow-window:0 32px 80px rgba(15,23,42,.22),0 2px 10px rgba(15,23,42,.08);
+}
+[data-theme="dark"]{
+  --stage:#121316;--surface:#202126;--material:#26282D;--chrome:#1B1C20;--subtle:#1A1B1F;
+  --line:#3A3D44;--line-strong:#4A4E57;--text:#F0F1F4;--muted:#A9AEB8;
+  --accent:#4C97FF;--accent-text:#83B9FF;--selected:#26374F;--selected-border:#35506F;--selected-text:#9CC5FF;
+  --success:#6FD39A;--failure:#FF8A7A;
+  --panel-border:rgba(255,255,255,.10);
+  --shadow-window:0 32px 90px rgba(0,0,0,.58),0 2px 12px rgba(0,0,0,.35);
+}
+</style>
+</helmet>
+<div data-theme="{{theme}}" style="width:1144px;height:784px;box-sizing:border-box;background:var(--stage);display:flex;align-items:center;justify-content:center;overflow:hidden">
+  <section style="width:1080px;height:720px;box-sizing:border-box;background:var(--surface);border:1px solid var(--panel-border);border-radius:15px;box-shadow:var(--shadow-window);overflow:hidden;display:flex;flex-direction:column" aria-label="执行历史窗口">
+
+    <header style="height:55px;flex-shrink:0;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:0 18px;background:var(--material)">
+      <span style="display:flex;gap:7px;flex-shrink:0" aria-hidden="true">
+        <span style="width:11px;height:11px;border-radius:50%;background:#FF5F57"></span>
+        <span style="width:11px;height:11px;border-radius:50%;background:#FEBC2E"></span>
+        <span style="width:11px;height:11px;border-radius:50%;background:#28C840"></span>
+      </span>
+      <span style="font-size:12.5px;font-weight:600;color:var(--text)">MenuBarExecutor</span>
+      <span style="flex:1"></span>
+    </header>
+
+    <div style="flex:1;min-height:0;display:flex">
+
+      <aside style="width:240px;flex-shrink:0;box-sizing:border-box;background:var(--material);padding:14px 10px;display:flex;flex-direction:column" aria-label="命令库导航">
+        <a href="A-Library.dc.html" style="height:32px;display:flex;align-items:center;gap:8px;padding:0 9px;border-radius:7px;font-size:12.5px;color:var(--text);" style-hover="background:var(--surface);color:var(--accent-text)"><span style="font:600 10px/1 ui-monospace,'SF Mono',Menlo,monospace;letter-spacing:-.5px">›_</span>全部命令</a>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 9px 6px">
+          <span style="font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--muted)">分组</span>
+          <button type="button" aria-label="新建分组" style="width:20px;height:20px;display:flex;align-items:center;justify-content:center;border:0;border-radius:5px;background:transparent;color:var(--muted)" style-hover="background:var(--surface);color:var(--accent-text)"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+        <a href="A-Library.dc.html" style="height:30px;display:flex;align-items:center;padding:0 9px;border-radius:6px;color:var(--text);font-size:12.5px" style-hover="background:var(--surface);color:var(--accent-text)">状态速览</a>
+        <a href="A-Library.dc.html" style="height:30px;display:flex;align-items:center;padding:0 9px;border-radius:6px;color:var(--text);font-size:12.5px" style-hover="background:var(--surface);color:var(--accent-text)">开发工具</a>
+        <a href="A-Library.dc.html" style="height:30px;display:flex;align-items:center;padding:0 9px;border-radius:6px;color:var(--text);font-size:12.5px" style-hover="background:var(--surface);color:var(--accent-text)">日常操作</a>
+        <a href="A-Library.dc.html" style="height:30px;display:flex;align-items:center;padding:0 9px;border-radius:6px;color:var(--text);font-size:12.5px" style-hover="background:var(--surface);color:var(--accent-text)">未分组</a>
+        <div style="flex:1"></div>
+        <a href="A-History.dc.html" aria-current="page" style="height:32px;display:flex;align-items:center;gap:8px;padding:0 9px;border-radius:7px;font-size:12.5px;background:var(--selected);color:var(--selected-text);font-weight:500;" style-hover="background:var(--surface);color:var(--accent-text)"><span style="color:inherit;display:inline-flex"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg></span>执行历史</a>
+        <a href="A-Settings.dc.html" style="height:32px;display:flex;align-items:center;gap:8px;padding:0 9px;border-radius:7px;font-size:12.5px;color:var(--text);" style-hover="background:var(--surface);color:var(--accent-text)"><span style="color:inherit;display:inline-flex"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h8M16 7h4M4 17h4M12 17h8"/><circle cx="14" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>设置</a>
+      </aside>
+
+      <section style="width:340px;flex-shrink:0;min-height:0;display:flex;flex-direction:column;background:var(--surface);border-right:1px solid var(--line)">
+
+        <div style="height:56px;box-sizing:border-box;display:flex;align-items:flex-start;justify-content:space-between;padding:14px 16px 0;flex-shrink:0">
+          <div>
+            <div style="font-size:15px;font-weight:600;color:var(--text);letter-spacing:-.1px">执行历史</div>
+            <div style="margin-top:3px;font-size:10.5px;color:var(--muted)">最近 100 条 · 自动执行不计入</div>
+          </div>
+          <button type="button" style="height:24px;padding:0 6px;border:0;background:transparent;color:var(--muted);font-size:10.5px" style-hover="color:var(--failure)">清空</button>
+        </div>
+
+        <div style="height:38px;box-sizing:border-box;padding:0 16px 8px;flex-shrink:0">
+          <div style="height:30px;box-sizing:border-box;display:flex;align-items:center;gap:7px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:var(--surface)">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="color:var(--muted);flex-shrink:0"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+            <input aria-label="搜索执行历史" placeholder="搜索命令名称" style="flex:1;min-width:0;height:28px;border:0;background:transparent;padding:0;font-size:12px;color:var(--text);outline:none">
+          </div>
+        </div>
+
+        <div style="height:28px;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:0 16px;flex-shrink:0">
+          <input type="checkbox" id="a-only-failed" style="width:11px;height:11px;margin:0;accent-color:var(--accent)">
+          <label for="a-only-failed" style="font-size:10.5px;color:var(--muted)">仅失败</label>
+          <span style="flex:1"></span>
+        </div>
+
+        <div style="flex:1;min-height:0;overflow:hidden;padding-top:2px">
+          <div style="height:24px;display:flex;align-items:center;gap:6px;padding:0 16px;font-size:9.5px;font-weight:600;letter-spacing:.1em;color:var(--muted)"><span>今天</span><span style="flex:1;height:1px;background:var(--line)"></span></div>
+
+          <div style="height:64px;box-sizing:border-box;display:flex;align-items:center;gap:9px;padding:0 12px 0 16px;background:var(--selected)">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--success);flex-shrink:0"></span>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:12.5px;font-weight:500;color:var(--selected-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">启动本地开发环境</div>
+              <div style="margin-top:3px;font:10px/1.4 ui-monospace,'SF Mono',Menlo,monospace;color:var(--selected-text)">今天 10:42:08</div>
+            </div>
+            <span style="font-size:9.5px;color:var(--success);flex-shrink:0">成功</span>
+          </div>
+
+          <div style="height:64px;box-sizing:border-box;display:flex;align-items:center;gap:9px;padding:0 12px 0 16px">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--failure);flex-shrink:0"></span>
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;gap:5px"><span style="font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">刷新 DNS 缓存</span><span style="font-size:9px;font-weight:500;color:var(--failure);background:var(--subtle);border-radius:3px;padding:1px 4px;flex-shrink:0">失败</span></div>
+              <div style="margin-top:3px;font:10px/1.4 ui-monospace,'SF Mono',Menlo,monospace;color:var(--muted)">今天 10:38:51</div>
+            </div>
+          </div>
+
+          <div style="height:64px;box-sizing:border-box;display:flex;align-items:center;gap:9px;padding:0 12px 0 16px">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--success);flex-shrink:0"></span>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">启动 Docker 服务</div>
+              <div style="margin-top:3px;font:10px/1.4 ui-monospace,'SF Mono',Menlo,monospace;color:var(--muted)">今天 10:37:22</div>
+            </div>
+          </div>
+
+          <div style="height:64px;box-sizing:border-box;display:flex;align-items:center;gap:9px;padding:0 12px 0 16px">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--success);flex-shrink:0"></span>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">显示隐藏文件</div>
+              <div style="margin-top:3px;font:10px/1.4 ui-monospace,'SF Mono',Menlo,monospace;color:var(--muted)">今天 09:18:04</div>
+            </div>
+          </div>
+
+          <div style="height:24px;display:flex;align-items:center;gap:6px;padding:0 16px;font-size:9.5px;font-weight:600;letter-spacing:.1em;color:var(--muted)"><span>昨天</span><span style="flex:1;height:1px;background:var(--line)"></span></div>
+
+          <div style="height:64px;box-sizing:border-box;display:flex;align-items:center;gap:9px;padding:0 12px 0 16px">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--success);flex-shrink:0"></span>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">打开下载文件夹</div>
+              <div style="margin-top:3px;font:10px/1.4 ui-monospace,'SF Mono',Menlo,monospace;color:var(--muted)">昨天 18:06:34</div>
+            </div>
+          </div>
+
+          <div style="height:64px;box-sizing:border-box;display:flex;align-items:center;gap:9px;padding:0 12px 0 16px">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--success);flex-shrink:0"></span>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">查看 Git 分支</div>
+              <div style="margin-top:3px;font:10px/1.4 ui-monospace,'SF Mono',Menlo,monospace;color:var(--muted)">昨天 17:52:10</div>
+            </div>
+          </div>
+        </div>
+
+      </section>
+
+      <article style="flex:1;min-width:0;background:var(--surface);padding:24px;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column">
+
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
+          <div>
+            <h1 style="margin:0;font-size:19px;font-weight:600;letter-spacing:-.3px;color:var(--text)">启动本地开发环境</h1>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:10.5px;color:var(--muted)">
+              <span style="display:inline-flex;align-items:center;gap:5px;color:var(--success)"><span style="width:5px;height:5px;border-radius:50%;background:var(--success)"></span>执行成功</span>
+              <span style="color:var(--line-strong)">·</span>
+              <span>今天 10:42:08</span>
+              <span style="color:var(--line-strong)">·</span>
+              <span>手动执行</span>
+            </div>
+          </div>
+          <button type="button" style="height:28px;display:inline-flex;align-items:center;gap:5px;padding:0 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font-size:10.5px;white-space:nowrap" style-hover="border-color:var(--selected-border);color:var(--accent-text)">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>重新执行
+          </button>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:20px;margin-bottom:7px">
+          <span style="font-size:10px;font-weight:600;letter-spacing:.08em;color:var(--muted)">执行内容</span>
+          <button type="button" style="height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 4px;border:0;background:transparent;color:var(--muted);font-size:10px" style-hover="color:var(--accent-text)">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制命令
+          </button>
+        </div>
+        <div style="position:relative;padding:9px 11px;background:var(--subtle);border:1px solid var(--line);border-radius:7px">
+          <code style="display:block;font:11px/1.65 ui-monospace,'SF Mono',Menlo,monospace;color:var(--text);white-space:pre-wrap">cd ~/Developer/workspace
+docker compose up -d</code>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:20px;margin-bottom:7px">
+          <span style="font-size:10px;font-weight:600;letter-spacing:.08em;color:var(--muted)">输出结果</span>
+          <button type="button" style="height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 4px;border:0;background:transparent;color:var(--muted);font-size:10px" style-hover="color:var(--accent-text)">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制输出
+          </button>
+        </div>
+        <div style="flex:1;min-height:120px;box-sizing:border-box;overflow:hidden;padding:11px;background:var(--subtle);border:1px solid var(--line);border-radius:7px">
+          <code style="display:block;font:11px/1.75 ui-monospace,'SF Mono',Menlo,monospace;color:var(--text);white-space:pre-wrap">Container workspace-db  Started
+Container workspace-app  Started</code>
+        </div>
+        <p style="margin:8px 0 0;font-size:9.5px;color:var(--muted)">每条记录最多保存 500 字符输出。</p>
+
+        <div style="margin-top:22px;padding-top:14px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between">
+          <div style="display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--muted)">
+            <span>来源</span>
+            <a href="A-Library.dc.html" style="color:var(--accent-text)">命令库 · 开发工具</a>
+          </div>
+        </div>
+      </article>
+    </div>
+
+
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light","label":"主题"},"$preview":{"width":1144,"height":784}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: this.props.theme ?? 'light' };
+  }
+}
+</script>
+</body>
+</html>

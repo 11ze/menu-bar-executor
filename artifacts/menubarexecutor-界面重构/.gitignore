@@ -1,0 +1,5 @@
+# Open Artifact 运行产物只留在本机：版本历史、请求通道与本机注册记录都不入库。
+# 设计评审画板在 project/，随仓库走。
+/*
+!/.gitignore
+!/project/
