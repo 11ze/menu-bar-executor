@@ -4,9 +4,17 @@ import AppKit
 @MainActor
 final class KeyDownMonitor {
     private var monitor: Any?
+    private let eventMask: NSEvent.EventTypeMask
+    private let checksMarkedText: Bool
     private let handler: (NSEvent) -> NSEvent?
 
-    init(handler: @escaping (NSEvent) -> NSEvent?) {
+    init(
+        mask: NSEvent.EventTypeMask = .keyDown,
+        checksMarkedText: Bool = true,
+        handler: @escaping (NSEvent) -> NSEvent?
+    ) {
+        self.eventMask = mask
+        self.checksMarkedText = checksMarkedText
         self.handler = handler
     }
 
@@ -14,14 +22,16 @@ final class KeyDownMonitor {
 
     func start() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: eventMask) { [weak self] event in
             guard let self else { return event }
             return self.handle(event)
         }
     }
 
     func handle(_ event: NSEvent) -> NSEvent? {
-        guard !Self.hasMarkedText(in: (event.window ?? NSApp.keyWindow)?.firstResponder) else { return event }
+        if checksMarkedText {
+            guard !Self.hasMarkedText(in: (event.window ?? NSApp.keyWindow)?.firstResponder) else { return event }
+        }
         return handler(event)
     }
 

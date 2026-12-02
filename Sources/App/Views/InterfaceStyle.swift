@@ -691,11 +691,12 @@ final class CommandEditorTextView: NSTextView {
 struct WindowHeader: View {
     let title: String
     var selectedTab: Binding<Int>?
+    var showsDivider = true
 
     var body: some View {
-        HStack(spacing: 20) {
+        HStack(spacing: 12) {
             WindowControls().frame(width: 47, height: 14)
-            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(title).font(.system(size: 12.5, weight: .semibold))
             Spacer()
             if let selectedTab {
                 HStack(spacing: 2) {
@@ -703,10 +704,14 @@ struct WindowHeader: View {
                     tab("通用", index: 1, selection: selectedTab)
                 }.padding(3).background(InterfaceStyle.chrome).cornerRadius(8)
             }
-        }.padding(.horizontal, 19).frame(height: 55)
+        }.padding(.horizontal, 18).frame(height: 55)
             .background(InterfaceStyle.material)
             .background(WindowDragArea())
-            .overlay(alignment: .bottom) { InterfaceStyle.line.frame(height: 1) }
+            .overlay(alignment: .bottom) {
+                if showsDivider {
+                    InterfaceStyle.line.frame(height: 1)
+                }
+            }
     }
 
     private func tab(_ title: String, index: Int, selection: Binding<Int>) -> some View {

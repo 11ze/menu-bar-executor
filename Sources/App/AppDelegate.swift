@@ -154,11 +154,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() {
-        SettingsWindowController.shared.showWindow()
+        LibraryWindowController.shared.show(route: .settings)
     }
 
     @objc private func openHistory() {
-        HistoryWindowController.shared.showWindow()
+        LibraryWindowController.shared.show(route: .history)
     }
 
     @objc private func checkForUpdates() {

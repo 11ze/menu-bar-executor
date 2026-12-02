@@ -9,6 +9,27 @@
 (async () => {
     const results = [];
     const frame = document.querySelector('iframe');
+
+    function typeChinese(win, input, composingValue, committedValue) {
+        input.focus();
+        input.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true, data: '' }));
+        input.value = composingValue;
+        input.dispatchEvent(new win.InputEvent('input', { bubbles: true, isComposing: true, data: composingValue, inputType: 'insertCompositionText' }));
+        if (!input.isConnected) throw new Error('组词期间输入节点被替换');
+        if (input.ownerDocument.activeElement !== input) throw new Error('组词期间输入框失去焦点');
+        input.value = committedValue;
+        input.dispatchEvent(new win.CompositionEvent('compositionend', { bubbles: true, data: committedValue }));
+        input.dispatchEvent(new win.InputEvent('input', { bubbles: true, data: committedValue, inputType: 'insertText' }));
+        if (!input.isConnected) throw new Error('中文提交后输入节点被替换');
+        if (input.value !== committedValue) throw new Error('中文提交值丢失：' + input.value);
+    }
+
+    function expectNames(doc, selector, count, keyword, label) {
+        const names = [...doc.querySelectorAll(selector)].map(node => node.textContent.trim());
+        if (names.length !== count) throw new Error(label + '数量应为 ' + count + '，实际：' + (names.join(' / ') || '空'));
+        if (names.some(name => !name.includes(keyword))) throw new Error(label + '未按中文名称过滤：' + names.join(' / '));
+    }
+
     try {
         await new Promise(resolve => {
             frame.onload = resolve;
@@ -17,77 +38,138 @@
         const win = frame.contentWindow;
         const doc = frame.contentDocument;
 
-        for (const [section, id, selector] of [
-            ['命令面板', 'palette-search', '.palette-row .execute'],
-            ['命令管理', 'command-search', '.command-row h3'],
-            ['执行历史', 'history-search', '.history-item strong']
-        ]) {
-            try {
-                const input = doc.getElementById(id);
-                if (!input) throw new Error('缺少输入框 #' + id);
-                input.focus();
-                input.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true, data: '' }));
-                input.value = 'qi';
-                input.dispatchEvent(new win.InputEvent('input', { bubbles: true, isComposing: true, data: 'qi', inputType: 'insertCompositionText' }));
-                if (!input.isConnected || doc.activeElement !== input) throw new Error('组词期间输入节点被替换或失去焦点');
-                input.value = '启动';
-                input.dispatchEvent(new win.CompositionEvent('compositionend', { bubbles: true, data: '启动' }));
-                const committedInput = doc.getElementById(id);
-                committedInput.dispatchEvent(new win.InputEvent('input', { bubbles: true, data: '启动', inputType: 'insertText' }));
-                if (doc.getElementById(id).value !== '启动') throw new Error('中文提交值丢失');
-                const names = [...doc.querySelectorAll(selector)].map(el => el.textContent);
-                if (names.length !== 2 || names.some(name => !name.includes('启动'))) {
-                    throw new Error('中文提交后未按名称过滤：' + names.join(','));
-                }
-                results.push('PASS ' + section + '：组合期间保留输入节点，提交后按中文名称过滤');
-            } catch (error) {
-                results.push('FAIL ' + section + '：' + error.message);
-            }
+        try {
+            const input = doc.getElementById('palette-search');
+            if (!input) throw new Error('缺少命令面板搜索框 #palette-search');
+            typeChinese(win, input, 'qi', '启动');
+            expectNames(doc, '.palette-row .palette-name', 2, '启动', '命令面板结果');
+            results.push('PASS 命令面板：组合期间保留节点，中文提交后按名称过滤');
+        } catch (error) {
+            results.push('FAIL 命令面板：' + error.message);
         }
 
         try {
-            const box = doc.querySelector('#editor-form .combobox');
-            const input = box?.querySelector('input[name="group"]');
-            const toggle = box?.querySelector('[data-action="toggleGroupMenu"]');
-            if (!box || !input || !toggle) throw new Error('缺少分组组合框元素');
+            const input = doc.getElementById('command-search');
+            if (!input) throw new Error('缺少命令库搜索框 #command-search');
+            typeChinese(win, input, 'qi', '启动');
+            expectNames(doc, '.cmd-row .cmd-name', 2, '启动', '命令库结果');
+            results.push('PASS 命令库：中文提交后列表按名称过滤');
+        } catch (error) {
+            results.push('FAIL 命令库：' + error.message);
+        }
+
+        try {
+            const historyRoute = doc.querySelector('#win-library [data-route="history"]');
+            if (!historyRoute) throw new Error('缺少执行历史路由入口');
+            historyRoute.click();
+            const input = doc.getElementById('history-search');
+            if (!input) throw new Error('缺少执行历史搜索框 #history-search');
+            typeChinese(win, input, 'qi', '启动');
+            expectNames(doc, '.history-item .history-name', 2, '启动', '执行历史结果');
+            results.push('PASS 执行历史：中文提交后记录按名称过滤');
+        } catch (error) {
+            results.push('FAIL 执行历史：' + error.message);
+        }
+
+        try {
+            const settingsRoute = doc.querySelector('#win-library [data-route="settings"]');
+            if (!settingsRoute) throw new Error('缺少设置路由入口');
+            settingsRoute.click();
+            if (!doc.getElementById('input-source')) throw new Error('设置路由未渲染输入法下拉');
+            const commandsRoute = doc.querySelector('#win-library [data-route="commands"][data-filter-kind="all"]');
+            if (!commandsRoute) throw new Error('缺少命令路由入口');
+            commandsRoute.click();
+            if (!doc.getElementById('inspector-form')) throw new Error('返回命令路由后缺少检查器');
+            results.push('PASS 窗口路由：命令 / 执行历史 / 设置在单窗口内切换');
+        } catch (error) {
+            results.push('FAIL 窗口路由：' + error.message);
+        }
+
+        try {
+            const form = doc.getElementById('inspector-form');
+            if (!form) throw new Error('缺少检查器表单');
+            const combo = form.querySelector('.combobox');
+            const input = combo?.querySelector('input[name="group"]');
+            const toggle = combo?.querySelector('[data-action="toggleGroupMenu"]');
+            const directory = form.querySelector('input[name="directory"]');
+            if (!combo || !input || !toggle) throw new Error('缺少检查器分组组合框');
+            if (!directory) throw new Error('缺少工作目录字段');
+            if (input.getAttribute('role') !== 'combobox') throw new Error('分组字段不是 combobox');
+            if (doc.querySelector('#inspector .edit-badge')) throw new Error('未修改时不应显示编辑中');
+
+            typeChinese(win, input, 'kf', '开发工具');
+            if (doc.querySelector('#inspector .edit-badge')?.textContent !== '编辑中') {
+                throw new Error('编辑后应显示编辑中');
+            }
+            if (doc.getElementById('inspector-form') !== form) throw new Error('中文提交后检查器被重建');
+            if (input.getAttribute('aria-expanded') !== 'false') throw new Error('中文提交后分组下拉状态异常');
+
+            const groupRect = input.getBoundingClientRect();
+            const dirRect = directory.getBoundingClientRect();
+            if (Math.abs(groupRect.top - dirRect.top) > 2) {
+                throw new Error('分组与工作目录未对齐：group=' + groupRect.top + ' directory=' + dirRect.top);
+            }
+
             toggle.click();
             const menu = doc.querySelector('.combo-menu');
             if (!menu) throw new Error('点击展开按钮未弹出分组列表');
-            const options = [...menu.querySelectorAll('.combo-option')].map(el => el.dataset.comboOption);
-            if (options.length < 3) throw new Error('展开后应显示全部分组，实际：' + options.join(','));
-            const boxRect = box.getBoundingClientRect();
+            const options = [...menu.querySelectorAll('.combo-option')];
+            if (options.length < 3) throw new Error('展开后应显示全部分组，实际：' + options.map(option => option.dataset.comboOption).join(','));
+            const boxRect = combo.getBoundingClientRect();
             const menuRect = menu.getBoundingClientRect();
             if (Math.abs(menuRect.left - boxRect.left) > 2 || Math.abs(menuRect.width - boxRect.width) > 2) {
                 throw new Error('下拉框水平未对齐：box=(' + boxRect.left + ',' + boxRect.width + ') menu=(' + menuRect.left + ',' + menuRect.width + ')');
             }
+
             input.focus();
             input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
             input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-            const active = doc.querySelector('.combo-option.active');
+            const active = doc.querySelector('.combo-option.is-active');
             if (!active) throw new Error('方向键未选中选项');
+            const picked = active.dataset.comboOption;
             input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-            if (input.value !== active.dataset.comboOption) throw new Error('回车未写入所选分组');
+            if (input.value !== picked) throw new Error('回车未写入所选分组：' + input.value);
+
             toggle.click();
             const menu2 = doc.querySelector('.combo-menu');
             const option2 = menu2?.querySelectorAll('.combo-option')[1];
             if (!option2) throw new Error('再次展开没有可点选的分组');
-            const picked = option2.dataset.comboOption;
+            const picked2 = option2.dataset.comboOption;
             option2.click();
             if (doc.querySelector('.combo-menu')) throw new Error('点选后下拉未关闭');
-            if (input.value !== picked) throw new Error('点选未回填分组：' + input.value);
+            if (input.value !== picked2) throw new Error('点选未回填分组：' + input.value);
+
             toggle.click();
             if (!doc.querySelector('.combo-menu')) throw new Error('点选后无法再次展开');
             input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
             if (doc.querySelector('.combo-menu')) throw new Error('Tab 未关闭分组下拉');
-            results.push('PASS editor-combo：下拉紧贴输入框对齐，纯键盘、点选与 Tab 关闭均正常');
+            results.push('PASS 检查器分组：中文输入不被打断，字段与下拉框对齐，键盘与点选正常');
         } catch (error) {
-            results.push('FAIL editor-combo：' + error.message);
+            results.push('FAIL 检查器分组：' + error.message);
+        }
+
+        try {
+            const row = doc.querySelector('.cmd-row');
+            if (!row) throw new Error('缺少命令列表行');
+            row.click();
+            const toggle = doc.querySelector('#inspector-form [data-toggle="hidden"]');
+            if (!toggle) throw new Error('缺少“在面板中隐藏”开关');
+            toggle.click();
+            const save = doc.querySelector('[data-action="saveInspector"]');
+            if (!save) throw new Error('缺少保存按钮');
+            save.click();
+            const hiddenRow = [...doc.querySelectorAll('.cmd-row')].find(item => item.dataset.commandId === row.dataset.commandId);
+            if (!hiddenRow) throw new Error('隐藏后命令从“全部命令”消失');
+            if (!hiddenRow.querySelector('.cmd-tag.is-hidden')) throw new Error('隐藏命令缺少“已隐藏”标签');
+            results.push('PASS 命令库：隐藏命令仍留在全部命令并标记');
+        } catch (error) {
+            results.push('FAIL 命令库隐藏标记：' + error.message);
         }
     } catch (error) {
         results.push('FAIL 页面加载：' + error.message);
     }
     document.getElementById('results').textContent = results.join('\n');
-    document.title = (results.some(r => r.startsWith('FAIL')) ? 'FAIL ' : 'PASS ') + '原型中文输入回归';
+    document.title = (results.some(result => result.startsWith('FAIL')) ? 'FAIL ' : 'PASS ') + '原型中文输入回归';
 })();
 </script>
 </html>

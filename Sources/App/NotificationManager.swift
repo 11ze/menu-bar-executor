@@ -20,7 +20,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     private override init() {
         policy = NotificationPolicy(environment: ProcessInfo.processInfo.environment)
         onOpenHistoryRecord = { recordID in
-            HistoryWindowController.shared.showWindow(selecting: recordID)
+            LibraryWindowController.shared.show(route: .history, historyRecordID: recordID)
         }
         super.init()
         configure(
@@ -32,7 +32,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         policy: NotificationPolicy,
         requestAuthorizationAction: () -> Void,
         onOpenHistoryRecord: @escaping @MainActor (UUID) -> Void = { recordID in
-            HistoryWindowController.shared.showWindow(selecting: recordID)
+            LibraryWindowController.shared.show(route: .history, historyRecordID: recordID)
         }
     ) {
         self.policy = policy

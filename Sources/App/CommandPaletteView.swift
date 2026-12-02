@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CommandPaletteView: View {
     @ObservedObject private var coordinator: PaletteCoordinator
-    @State private var editingCommand: Command?
+    @StateObject private var modifierHints = CommandModifierHintState()
     @FocusState private var isSearchFocused: Bool
 
     @MainActor
@@ -15,14 +15,14 @@ struct CommandPaletteView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundColor(InterfaceStyle.muted)
-                    TextField("搜索命令名称", text: $coordinator.searchText)
+                    TextField("搜索命令名称或拼音", text: $coordinator.searchText)
                         .textFieldStyle(.plain).font(.system(size: 15)).focused($isSearchFocused)
                     if !coordinator.searchText.isEmpty {
                         Button { coordinator.clearSearch() } label: {
                             Image(systemName: "xmark.circle.fill").frame(width: 24, height: 24).contentShape(Rectangle())
                         }
                             .buttonStyle(.plain).foregroundColor(InterfaceStyle.muted).accessibilityLabel("清空搜索")
-                    } else { Keycap(text: "esc") }
+                    }
                 }.padding(.horizontal, 16).frame(height: 48)
                     .background(WindowDragArea()).background(InterfaceStyle.material)
                 Divider()
@@ -35,19 +35,20 @@ struct CommandPaletteView: View {
                             .font(.system(size: 15, weight: .medium))
                         Text(isSearching
                              ? "试试其他名称，或清空搜索。"
-                             : (allHidden ? "可在设置中重新显示分组或命令，隐藏的自动执行命令不会运行。" : "添加一条常用命令，随时呼出执行。"))
+                             : (allHidden ? "可在命令库中恢复显示分组或命令，隐藏的自动执行命令不会运行。" : "添加一条常用命令，随时呼出执行。"))
                             .font(.system(size: 12)).foregroundColor(InterfaceStyle.muted)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
-                        Button(isSearching ? "清空搜索" : (allHidden ? "打开设置" : "添加命令")) {
+                        Button(isSearching ? "清空搜索" : (allHidden ? "打开命令库" : "添加命令")) {
                             if isSearching {
                                 coordinator.clearSearch()
                                 isSearchFocused = true
                             } else if allHidden {
                                 CommandPaletteWindowController.shared.hide()
-                                SettingsWindowController.shared.showWindow()
+                                LibraryWindowController.shared.show(route: .commands)
                             } else {
-                                editingCommand = Command(name: "", command: "")
+                                CommandPaletteWindowController.shared.hide()
+                                LibraryWindowController.shared.show(route: .commands, newCommand: true)
                             }
                         }
                     }.buttonStyle(InterfaceButtonStyle()).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -63,12 +64,13 @@ struct CommandPaletteView: View {
                                         CommandPaletteRow(command: command, displayIndex: displayIndex,
                                                           isSelected: index == coordinator.listModel.selectedIndex,
                                                           searchText: coordinator.searchText,
+                                                          showsShortcuts: modifierHints.isCommandDown,
                                                           autoExecuteState: coordinator.autoExecuteResults[command.id])
                                             .background(PalettePointerView { coordinator.selectOnHover(index) })
                                             .id(item.id)
                                     }
                                 }
-                            }.padding(.horizontal, 8).padding(.top, 9).padding(.bottom, 12)
+                            }.padding(.horizontal, 8).padding(.top, 3).padding(.bottom, 3)
                         }
                         .onChange(of: coordinator.scrollRequest) { target in
                             guard let target, coordinator.listModel.items.indices.contains(target) else { return }
@@ -79,24 +81,21 @@ struct CommandPaletteView: View {
                     }
                 }
                 Divider()
-                HStack(spacing: geometry.size.width < 400 ? 4 : (geometry.size.width < 540 ? 8 : 12)) {
-                    HStack(spacing: 3) { Keycap(text: "↑"); Keycap(text: "↓"); Text("选择") }.fixedSize()
-                    HStack(spacing: 3) { Keycap(text: "↵"); Text("执行") }.fixedSize()
-                    if geometry.size.width >= 540, coordinator.listModel.selectedCommand != nil {
-                        HStack(spacing: 3) { Keycap(text: "⌘E"); Text("编辑") }.fixedSize()
-                    }
+                HStack(spacing: 8) {
+                    Text("↑↓ 选择")
+                    Text("·").foregroundColor(InterfaceStyle.line)
+                    Text("↵ 执行")
                     Spacer(minLength: 4)
                     Button("执行历史") {
                         CommandPaletteWindowController.shared.hide()
-                        HistoryWindowController.shared.showWindow()
-                    }
-                    Button("设置 ⌘,") {
+                        LibraryWindowController.shared.show(route: .history)
+                    }.buttonStyle(.plain).foregroundColor(InterfaceStyle.muted).padding(.horizontal, 4).frame(height: 24).contentShape(Rectangle())
+                    Button("设置") {
                         CommandPaletteWindowController.shared.hide()
-                        SettingsWindowController.shared.showWindow()
-                    }
-                }.font(.system(size: 12)).foregroundColor(InterfaceStyle.muted)
-                    .buttonStyle(PaletteFooterButtonStyle())
-                    .padding(.horizontal, 12).frame(height: 43)
+                        LibraryWindowController.shared.show(route: .settings)
+                    }.buttonStyle(.plain).foregroundColor(InterfaceStyle.muted).padding(.horizontal, 4).frame(height: 24).contentShape(Rectangle())
+                }.font(.system(size: 10.5)).foregroundColor(InterfaceStyle.muted)
+                    .padding(.horizontal, 12).frame(height: 36)
                     .background(WindowDragArea()).background(InterfaceStyle.material)
             }
         }
@@ -114,15 +113,14 @@ struct CommandPaletteView: View {
         }
         .onChange(of: isSearchFocused) { CommandPaletteWindowController.shared.isSearchFocused = $0 }
         .onAppear {
+            modifierHints.start()
             coordinator.refreshCommands()
             DispatchQueue.main.asyncAfter(deadline: .now() + PaletteConfig.focusDelay) {
                 CommandPaletteWindowController.shared.setSearchFocus = { isSearchFocused = $0 }
                 isSearchFocused = true
             }
         }
-        .sheet(item: $editingCommand, onDismiss: { isSearchFocused = true }) { command in
-            CommandEditorView(command: command, onSave: { CommandsManager.shared.upsert($0) })
-        }
+        .onDisappear { modifierHints.stop() }
     }
 }
 
@@ -131,9 +129,13 @@ struct GroupHeaderRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(InterfaceStyle.muted)
-            Spacer(minLength: 0)
-        }.padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 7).frame(height: 35)
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(0.2)
+                .foregroundColor(InterfaceStyle.muted)
+                .fixedSize()
+            Rectangle().fill(InterfaceStyle.line).frame(height: 1)
+        }.padding(.horizontal, 20).frame(height: 30)
     }
 }
 
@@ -142,6 +144,7 @@ struct CommandPaletteRow: View {
     let displayIndex: Int
     let isSelected: Bool
     let searchText: String
+    let showsShortcuts: Bool
     let autoExecuteState: AutoExecuteState?
     @State private var showingResult = false
     @State private var copied = false
@@ -185,7 +188,7 @@ struct CommandPaletteRow: View {
                         NativeResultButton(text: result.text, color: result.color, name: command.name, hovered: resultHovered, selected: isSelected) { button in
                             resultButton = button
                             openResult()
-                        }.frame(width: resultWidth(for: result.text, in: geometry.size.width, canView: result.canView)).frame(height: 36)
+                        }.frame(width: resultWidth(for: result.text, in: geometry.size.width, canView: result.canView, showsShortcuts: showsShortcuts)).frame(height: 36)
                             .onHover { resultHovered = $0 }
                             .popover(isPresented: $showingResult, arrowEdge: .bottom) {
                                 VStack(alignment: .leading, spacing: 12) {
@@ -225,9 +228,9 @@ struct CommandPaletteRow: View {
                                     CommandPaletteWindowController.shared.closeIfInactive()
                                 }
                             }
-                    } else { resultLabel(result, selected: isSelected).frame(width: resultWidth(for: result.text, in: geometry.size.width, canView: result.canView, isLoading: result.isLoading), alignment: .trailing) }
+                    } else { resultLabel(result, selected: isSelected).frame(width: resultWidth(for: result.text, in: geometry.size.width, canView: result.canView, isLoading: result.isLoading, showsShortcuts: showsShortcuts), alignment: .trailing) }
                 }
-                if displayIndex <= PaletteConfig.maxQuickSelectCount { Text("⌘\(displayIndex)").font(.system(size: 11)).foregroundColor(InterfaceStyle.muted) }
+                if showsShortcuts, displayIndex <= PaletteConfig.maxQuickSelectCount { Text("⌘\(displayIndex)").font(.system(size: 11)).foregroundColor(InterfaceStyle.muted) }
             }
             .padding(.trailing, 10).frame(height: 36)
             .background(isSelected ? InterfaceStyle.selection : .clear)
@@ -235,9 +238,9 @@ struct CommandPaletteRow: View {
         }.frame(height: 36)
     }
 
-    private func resultWidth(for text: String, in rowWidth: CGFloat, canView: Bool, isLoading: Bool = false) -> CGFloat {
+    private func resultWidth(for text: String, in rowWidth: CGFloat, canView: Bool, isLoading: Bool = false, showsShortcuts: Bool) -> CGFloat {
         let titleWidth = ceil((command.name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width)
-        let shortcutWidth = displayIndex <= PaletteConfig.maxQuickSelectCount
+        let shortcutWidth = showsShortcuts && displayIndex <= PaletteConfig.maxQuickSelectCount
             ? ceil(("⌘\(displayIndex)" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width) + 8 : 0
         let available = max(17, rowWidth - 20 - titleWidth - 12 - shortcutWidth - 10)
         let inlineText = text.replacingOccurrences(of: "\n", with: " ")

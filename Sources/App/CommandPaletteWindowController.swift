@@ -35,7 +35,7 @@ final class PaletteContainerView: NSView {
            chars == KeyCode.settingsShortcut {
             Task { @MainActor in
                 CommandPaletteWindowController.shared.hide()
-                SettingsWindowController.shared.showWindow()
+                LibraryWindowController.shared.show(route: .settings)
             }
             return true
         }
@@ -47,7 +47,7 @@ final class PaletteContainerView: NSView {
             Task { @MainActor in
                 guard let cmd = PaletteCoordinator.shared.listModel.selectedCommand else { return }
                 CommandPaletteWindowController.shared.hide()
-                SettingsWindowController.shared.showWindow(editing: cmd)
+                LibraryWindowController.shared.show(route: .commands, commandID: cmd.id)
             }
             return true
         }
@@ -321,13 +321,13 @@ final class CommandPaletteWindowController: NSWindowController {
         let items = PaletteCoordinator.shared.listModel.items
         let screen = panel.screen ?? NSScreen.main
         let available = screen?.visibleFrame ?? panel.frame
-        let listHeight = items.isEmpty ? CGFloat(160) : items.enumerated().reduce(CGFloat(21)) { height, entry in
+        let listHeight = items.isEmpty ? CGFloat(160) : items.enumerated().reduce(CGFloat(6)) { height, entry in
             switch entry.element {
-            case .groupHeader: return height + 35
+            case .groupHeader: return height + 30
             case .command: return height + 36
             }
         }
-        let fixedHeight: CGFloat = 48 + 43 + 2
+        let fixedHeight: CGFloat = 48 + 36 + 2
         let contentHeight = fixedHeight + min(listHeight, 410)
         let availableHeight = preferredHeight == nil ? max(0, available.height - 40) : available.height
         let height = min(max(preferredHeight ?? contentHeight, PaletteConfig.minHeight), PaletteConfig.maxHeight, availableHeight)

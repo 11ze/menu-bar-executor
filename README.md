@@ -9,7 +9,7 @@
 - 命令分组、工作目录、执行历史与 JSON 配置导入导出。
 - 原生深浅色界面，可调整并保存面板尺寸。
 
-macOS 12.0+ · SwiftUI + AppKit
+macOS 14.0+ · SwiftUI + AppKit
 
 ## 安装
 

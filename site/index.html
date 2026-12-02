@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MenuBarExecutor — macOS 菜单栏命令执行器 · 交互演示</title>
-<meta name="description" content="把常用 Shell 命令放进 macOS 菜单栏。按快捷键呼出面板，输入名称或拼音，回车执行。在线体验命令面板、命令管理、编辑、设置与执行历史。">
+<title>MenuBarExecutor — macOS 菜单栏命令执行器 · 命令库演示</title>
+<meta name="description" content="把常用 Shell 命令放进 macOS 菜单栏。一个命令库窗口管理命令、分组、执行历史与设置；按快捷键呼出面板，输入名称，回车执行。在线演示只使用浏览器内存。">
 <meta name="theme-color" content="#f7f7f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141518" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2324262b'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='ui-monospace,Menlo,monospace' font-size='13' font-weight='600' fill='%23f7f7f9'%3E%E2%80%BA_%3C/text%3E%3C/svg%3E">
@@ -12,9 +12,8 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<!-- 软件界面来源：Sources/App；视觉令牌来源：artifacts/menubarexecutor 设计系统。
-     窗口内部与原生实现一致；页面外壳、导航与演示操作仅用于对外展示。
-     全部数据保存在浏览器内存，不执行 shell。 -->
+<!-- 软件界面来源：Sources/App；视觉令牌来源：site/tokens.css 与 artifacts/menubarexecutor-界面重构。
+     命令库、面板、历史、设置均在浏览器内存中模拟；不执行真实 Shell，不发出外部请求。 -->
 
 <header class="masthead">
   <div class="mast-row">
@@ -22,17 +21,13 @@
       <span class="mark-glyph" aria-hidden="true">›_</span>
       <span class="mark-name">MenuBarExecutor</span>
     </a>
-    <nav class="mast-nav" aria-label="界面">
-      <a href="#panel" data-nav="panel">面板</a>
-      <a href="#commands" data-nav="commands">管理</a>
-      <a href="#editor" data-nav="editor">编辑</a>
-      <a href="#settings" data-nav="settings">设置</a>
-      <a href="#history" data-nav="history">历史</a>
-    </nav>
     <div class="mast-tools">
-      <button class="tool-btn" id="reset-demo" type="button" data-pub-action="resetDemo" title="恢复初始示例数据"><span class="dirty" aria-hidden="true"></span><span>重置示例</span></button>
-      <button class="tool-btn" id="theme" type="button" aria-label="切换深浅色">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <button class="tool-btn" id="reset-demo" type="button" data-action="resetDemo" title="恢复初始示例数据">
+        <span class="dirty" aria-hidden="true"></span>
+        <span>重置</span>
+      </button>
+      <button class="tool-btn" id="theme-toggle" type="button" data-action="toggleTheme" aria-label="切换到深色">
+        <span class="theme-icon" aria-hidden="true"></span>
         <span class="theme-label">深色</span>
       </button>
       <a class="mast-dl" href="https://github.com/11ze/menu-bar-executor/releases/latest" target="_blank" rel="noopener">下载</a>
@@ -41,107 +36,60 @@
 </header>
 
 <main id="top">
-  <section class="hero page" id="panel" aria-labelledby="hero-title">
+  <section class="hero page" aria-labelledby="hero-title">
     <div class="hero-copy">
-      <p class="eyebrow"><span class="folio">01</span> 命令面板</p>
+      <p class="eyebrow">macOS 菜单栏命令执行器</p>
       <h1 id="hero-title">把命令放进菜单栏。</h1>
-      <p class="lede">按下全局快捷键呼出面板，输入名称或拼音，回车执行。自动执行的状态命令会在行内显示结果，点开即可查看或复制。</p>
-      <p class="hero-keys"><kbd>⌃⌥Space</kbd><span>呼出面板</span><span aria-hidden="true">·</span><kbd>↑</kbd><kbd>↓</kbd><span>选择</span><kbd>↵</kbd><span>执行</span></p>
+      <p class="lede">常用命令收进一个窗口：左侧选分组，中间挑命令，右侧改完保存。按 <span class="inline-key">⌃⌥Space</span> 呼出面板，输入名称，回车执行。</p>
+      <p class="hero-keys"><kbd>⌃⌥Space</kbd><span>呼出面板</span><span class="dot-sep" aria-hidden="true">·</span><kbd>↑</kbd><kbd>↓</kbd><span>选择</span><kbd>↵</kbd><span>执行</span></p>
       <div class="hero-actions">
         <a class="btn primary" href="https://github.com/11ze/menu-bar-executor/releases/latest" target="_blank" rel="noopener">下载 macOS 版</a>
         <a class="btn" href="https://github.com/11ze/menu-bar-executor" target="_blank" rel="noopener">查看源码</a>
       </div>
       <ul class="hero-facts">
-        <li>macOS 12.0+</li>
+        <li>macOS 14.0+</li>
         <li>Apple Silicon 与 Intel</li>
         <li>配置保存在本地</li>
       </ul>
     </div>
+
     <div class="hero-stage">
-      <div class="menubar" aria-hidden="true">
-        <span class="mb-left"><b>MenuBarExecutor</b><span>文件</span><span>编辑</span><span>窗口</span></span>
-        <span class="mb-right"><span id="mb-shortcut">⌃⌥Space</span><span class="mb-icon">›_</span><span id="mb-clock">--:--</span></span>
+      <div class="desktop" aria-label="菜单栏与命令面板演示">
+        <div class="menubar" aria-hidden="true">
+          <span class="mb-left"><b>MenuBarExecutor</b><span>文件</span><span>编辑</span><span>窗口</span></span>
+          <span class="mb-right"><span class="mb-shortcut">⌃⌥Space</span><span class="mb-icon">›_</span><span id="mb-clock">--:--</span></span>
+        </div>
+        <div class="palette-slot" id="win-palette">
+          <noscript>启用 JavaScript 后显示命令面板。</noscript>
+        </div>
+        <div class="stage-foot">
+          <span>演示：不执行真实 Shell</span>
+          <button class="stage-btn" type="button" data-action="togglePanel">隐藏面板</button>
+        </div>
       </div>
-      <div id="win-palette"></div>
-    </div>
-    <div class="trybar" aria-label="试一试">
-      <span>试一试</span>
-      <button class="chip" type="button" data-pub-try="pinyinPalette">拼音搜 “qd”</button>
-      <button class="chip" type="button" data-pub-try="openResult">查看行内输出</button>
-      <button class="chip" type="button" data-pub-try="quickEdit">⌘E 编辑选中</button>
-      <span class="seg" role="group" aria-label="自动执行状态预览">
-        <button type="button" data-pub-autostate="success" class="active" aria-pressed="true">正常输出</button>
-        <button type="button" data-pub-autostate="loading" aria-pressed="false">执行中</button>
-        <button type="button" data-pub-autostate="failed" aria-pressed="false">失败</button>
-        <button type="button" data-pub-autostate="empty" aria-pressed="false">无输出</button>
-      </span>
     </div>
   </section>
 
-  <section class="chapter page" id="commands" aria-labelledby="commands-title">
-    <div class="chapter-head">
-      <p class="eyebrow"><span class="folio">02</span> 命令管理</p>
-      <div>
-        <h2 id="commands-title">常用命令，各有位置。</h2>
-        <p class="lede">左侧按分组归类，右侧专注整理当前组。拖动调整分组与命令顺序，或把命令直接拖进其他分组；用不到的分组或单条命令可以隐藏，隐藏后不再出现在面板，自动执行也暂停。</p>
+  <section class="library-section page" id="library" aria-labelledby="library-title">
+    <div class="section-head">
+      <p class="eyebrow">命令库</p>
+      <div class="section-head-main">
+        <h2 id="library-title">一个窗口，全部命令。</h2>
+        <p class="lede">命令、历史、设置都在同一扇窗里。列表和检查器之间可以拖动；点行切换，改完保存。</p>
       </div>
     </div>
-    <div class="stage"><div id="win-commands"></div></div>
-    <div class="trybar" aria-label="试一试">
-      <span>试一试</span>
-      <button class="chip" type="button" data-pub-try="searchCmds">跨组搜 “docker”</button>
-      <button class="chip" type="button" data-pub-try="dryRunFirst">试跑命令</button>
-      <button class="chip" type="button" data-pub-try="demoHiddenGroup">体验隐藏分组</button>
-      <button class="chip" type="button" data-pub-try="addCmd">新建命令</button>
-    </div>
-  </section>
 
-  <section class="chapter page" id="editor" aria-labelledby="editor-title">
-    <div class="chapter-head">
-      <p class="eyebrow"><span class="folio">03</span> 命令编辑</p>
-      <div>
-        <h2 id="editor-title">把执行方式，一次设明白。</h2>
-        <p class="lede">名称用于检索，命令内容交给 zsh，支持多行脚本与指定工作目录。按需开启自动执行、直接执行与完成通知，保存前还能直接试跑。</p>
-      </div>
+    <div class="window-mount" id="win-library">
+      <noscript>启用 JavaScript 后显示命令库。</noscript>
     </div>
-    <div class="stage"><div id="win-editor"></div></div>
-    <div class="trybar" aria-label="试一试">
-      <span>试一试</span>
-      <button class="chip" type="button" data-pub-try="editExisting">编辑示例</button>
-      <button class="chip" type="button" data-pub-try="editNew">新建命令</button>
-      <button class="chip" type="button" data-pub-try="openCombo">展开分组下拉</button>
-      <button class="chip" type="button" data-pub-try="dryRunDraft">试跑当前草稿</button>
-    </div>
-  </section>
 
-  <section class="chapter page" id="settings" aria-labelledby="settings-title">
-    <div class="chapter-head">
-      <p class="eyebrow"><span class="folio">04</span> 通用设置</p>
-      <div>
-        <h2 id="settings-title">只留下真正需要决定的设置。</h2>
-        <p class="lede">快捷键、输入法、登录启动、通知与更新集中在同一屏。命令与偏好保存在本地 JSON 配置文件，可导出备份或在新 Mac 上恢复。</p>
-      </div>
-    </div>
-    <div class="stage"><div id="win-general"></div></div>
-    <div class="trybar" aria-label="说明">
-      <span>系统权限、快捷键录制与文件导入为原生交互示意。</span>
-    </div>
-  </section>
-
-  <section class="chapter page" id="history" aria-labelledby="history-title">
-    <div class="chapter-head">
-      <p class="eyebrow"><span class="folio">05</span> 执行历史</p>
-      <div>
-        <h2 id="history-title">执行之后，有迹可查。</h2>
-        <p class="lede">每次手动执行都记录时间、命令原文、成败与输出（最多 500 字符）。失败记录同时给出红点与「失败」字样，可一键复制命令、复制输出或重新执行。</p>
-      </div>
-    </div>
-    <div class="stage"><div id="win-history"></div></div>
     <div class="trybar" aria-label="试一试">
-      <span>试一试</span>
-      <button class="chip" type="button" data-pub-try="toggleFailedHistory">筛选失败记录</button>
-      <button class="chip" type="button" data-pub-try="pinyinHistory">拼音搜 “sx”</button>
-      <button class="chip" type="button" data-pub-try="rerunHistory">重新执行</button>
+      <span class="try-label">试一试</span>
+      <button class="chip" type="button" data-action="toggleTheme">切深浅色</button>
+      <button class="chip" type="button" data-route="commands" data-filter-kind="all">命令库</button>
+      <button class="chip" type="button" data-route="history">执行历史</button>
+      <button class="chip" type="button" data-route="settings">设置</button>
+      <button class="chip" type="button" data-action="togglePanel">面板开合</button>
     </div>
   </section>
 </main>

@@ -92,12 +92,6 @@ struct GeneralSettingsView: View {
                 .padding(.horizontal, 30).padding(.vertical, 18)
             }
             .background(InterfaceStyle.subtle)
-            Divider()
-            HStack {
-                Text("MenuBarExecutor")
-                Spacer()
-                Text("命令执行超时：30 秒")
-            }.font(.system(size: 12)).foregroundColor(InterfaceStyle.muted).padding(.horizontal, 20).padding(.vertical, 10).background(InterfaceStyle.chrome)
         }.font(.system(size: 13)).buttonStyle(InterfaceButtonStyle(height: 29))
         .onAppear {
             settings.reconcileLaunchAtLogin()
