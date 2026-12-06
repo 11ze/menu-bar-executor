@@ -30,7 +30,7 @@ struct CommandGroupField: View {
         .background(GeometryReader { proxy in
             Color.clear
                 .onAppear { boxWidth = proxy.size.width }
-                .onChange(of: proxy.size.width) { boxWidth = $0 }
+                .onChange(of: proxy.size.width) { _, newWidth in boxWidth = newWidth }
         })
     }
 }

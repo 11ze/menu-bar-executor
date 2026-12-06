@@ -53,11 +53,11 @@ final class CommandExecutor {
     private let notifier: ExecutionNotifying
 
     init(
-        history: ExecutionHistoryRecording = ExecutionHistory.shared,
-        notifier: ExecutionNotifying = NotificationManager.shared
+        history: ExecutionHistoryRecording? = nil,
+        notifier: ExecutionNotifying? = nil
     ) {
-        self.history = history
-        self.notifier = notifier
+        self.history = history ?? ExecutionHistory.shared
+        self.notifier = notifier ?? NotificationManager.shared
     }
 
     /// 副作用决策：是否落账执行历史、是否发系统通知

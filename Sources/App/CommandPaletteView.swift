@@ -72,7 +72,7 @@ struct CommandPaletteView: View {
                                 }
                             }.padding(.horizontal, 8).padding(.top, 3).padding(.bottom, 3)
                         }
-                        .onChange(of: coordinator.scrollRequest) { target in
+                        .onChange(of: coordinator.scrollRequest) { _, target in
                             guard let target, coordinator.listModel.items.indices.contains(target) else { return }
                             isSearchFocused = true
                             proxy.scrollTo(coordinator.listModel.items[target].id)
@@ -111,7 +111,7 @@ struct CommandPaletteView: View {
         .onReceive(coordinator.$searchText) { _ in
             DispatchQueue.main.async { isSearchFocused = true }
         }
-        .onChange(of: isSearchFocused) { CommandPaletteWindowController.shared.isSearchFocused = $0 }
+        .onChange(of: isSearchFocused) { _, focused in CommandPaletteWindowController.shared.isSearchFocused = focused }
         .onAppear {
             modifierHints.start()
             coordinator.refreshCommands()
@@ -213,7 +213,7 @@ struct CommandPaletteRow: View {
                                 .font(.system(size: 12))
                                 .foregroundColor(InterfaceStyle.text).background(InterfaceStyle.surface)
                             }
-                            .onChange(of: showingResult) { visible in
+                            .onChange(of: showingResult) { _, visible in
                                 CommandPaletteWindowController.shared.resultPopoverIsPresented = visible
                                 if !visible {
                                     if let button = resultButton {

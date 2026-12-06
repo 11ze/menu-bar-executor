@@ -49,15 +49,15 @@ struct CommandsLibraryView: View {
                 .frame(minWidth: 380, idealWidth: 480)
         }
         .onAppear(perform: consumeNavigation)
-        .onChange(of: navigation.requestedCommandID) { _ in consumeNavigation() }
-        .onChange(of: navigation.newCommandRequested) { _ in consumeNavigation() }
-        .onChange(of: navigation.commandSelection) { _ in
+        .onChange(of: navigation.requestedCommandID) { consumeNavigation() }
+        .onChange(of: navigation.newCommandRequested) { consumeNavigation() }
+        .onChange(of: navigation.commandSelection) {
             loadFirstCommand()
         }
-        .onChange(of: searchText) { _ in
+        .onChange(of: searchText) {
             if !session.isDirty { loadFirstCommand() }
         }
-        .onChange(of: session.draft) { _ in
+        .onChange(of: session.draft) {
             draftState.setDirty(session.isDirty)
         }
         .alert("放弃未保存的更改？", isPresented: $showingDiscard) {

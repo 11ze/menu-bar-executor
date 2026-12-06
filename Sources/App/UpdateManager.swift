@@ -66,11 +66,11 @@ final class UpdateManager: ObservableObject {
     private let notificationManager = NotificationManager.shared
 
     init(
-        settingsManager: AppSettingsManager = .shared,
+        settingsManager: AppSettingsManager? = nil,
         currentVersion: String? = nil,
         fetchRelease: @escaping () async throws -> GitHubRelease = UpdateManager.fetchLatestRelease
     ) {
-        self.settingsManager = settingsManager
+        self.settingsManager = settingsManager ?? .shared
         self.currentVersion = currentVersion
         self.fetchRelease = fetchRelease
     }
@@ -179,15 +179,15 @@ extension UpdateManager {
     /// 延迟 2 秒后检查，避免阻塞启动
     func performAutoCheck() {
         guard settingsManager.settings.autoCheckUpdates else { return }
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000) // 2 秒
 
-            guard settingsManager.settings.autoCheckUpdates else { return }
-            guard case .available(let updateInfo) = await checkForUpdate(),
-                  settingsManager.settings.autoCheckUpdates else { return }
+            guard self?.settingsManager.settings.autoCheckUpdates == true else { return }
+            guard case .available(let updateInfo) = await self?.checkForUpdate(),
+                  self?.settingsManager.settings.autoCheckUpdates == true else { return }
 
             // 显示系统通知
-            notificationManager.showUpdateAvailable(
+            self?.notificationManager.showUpdateAvailable(
                 version: updateInfo.latestVersion,
                 action: { [weak self] in
                     self?.openReleasePage()

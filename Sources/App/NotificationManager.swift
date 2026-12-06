@@ -10,7 +10,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     /// 更新通知的标识符
     private static let updateNotificationIdentifier = "com.cai.menu-bar-executor.update"
-    private static let recordIDUserInfoKey = "recordID"
+    nonisolated private static let recordIDUserInfoKey = "recordID"
 
     /// 更新通知点击后的回调
     private var updateActionHandler: (() -> Void)?
