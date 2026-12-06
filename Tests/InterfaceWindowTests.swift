@@ -143,6 +143,45 @@ final class InterfaceWindowTests: XCTestCase {
         XCTAssertLessThan(frame.maxX, 540, "结果右侧应保留快捷键区域")
     }
 
+    func testSyncTextPreservingMarkedTextSkipsWriteWhileComposing() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 60),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil) }
+        let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 300, height: 28))
+        field.isEditable = true
+        field.stringValue = "ni"
+        window.contentView?.addSubview(field)
+        window.makeKeyAndOrderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 0, length: 2))
+        XCTAssertTrue(editor.hasMarkedText())
+
+        field.syncTextPreservingMarkedText("外部覆盖")
+        XCTAssertEqual(field.stringValue, "ni", "中文组词态下不得回写覆盖输入内容")
+
+        editor.unmarkText()
+        XCTAssertFalse(editor.hasMarkedText())
+        field.syncTextPreservingMarkedText("同步后内容")
+        XCTAssertEqual(field.stringValue, "同步后内容", "结束组词后应正常同步外部文本")
+    }
+
+    func testApplyWindowChromeHidesSystemTitlebarAndButtons() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        InterfaceStyle.applyWindowChrome(to: window)
+
+        XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+        XCTAssertTrue(window.titlebarAppearsTransparent)
+        XCTAssertEqual(window.titleVisibility, .hidden)
+        for buttonType in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            XCTAssertEqual(window.standardWindowButton(buttonType)?.isHidden, true)
+        }
+    }
+
     func testAutoResultsRenderAtPanelWidths() async throws {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("menu-bar-executor-native-reference")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

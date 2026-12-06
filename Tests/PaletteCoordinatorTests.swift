@@ -429,4 +429,29 @@ final class PaletteCoordinatorTests: XCTestCase {
         completions[visibleAuto.id]?(.success("ok"))
         XCTAssertEqual(coordinator.autoExecuteResults[visibleAuto.id], .success("ok"))
     }
+
+    @MainActor
+    func testReset_PublishesListModelAtMostOnce() throws {
+        var settings = AppSettings()
+        settings.commands = [
+            Command(name: "Alpha", command: "echo a", group: "开发"),
+            Command(name: "Beta", command: "echo b", group: "开发")
+        ]
+        let fileURL = try writeSettings(settings, named: "settings.json")
+        let manager = AppSettingsManager(filePath: fileURL, enableFileMonitoring: false)
+        let coordinator = PaletteCoordinator(settingsManager: manager)
+
+        coordinator.searchText = "Beta"
+        var publishedSnapshots: [PaletteListModel] = []
+        let cancellable = coordinator.$listModel
+            .dropFirst()
+            .sink { publishedSnapshots.append($0) }
+        defer { cancellable.cancel() }
+
+        coordinator.reset()
+
+        XCTAssertEqual(publishedSnapshots.count, 1, "reset() 不得发布多余的中间态 listModel 快照")
+        XCTAssertEqual(coordinator.searchText, "")
+        XCTAssertEqual(coordinator.listModel.selectedCommand?.name, "Alpha")
+    }
 }

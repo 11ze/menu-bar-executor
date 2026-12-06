@@ -55,6 +55,7 @@ struct HistoryLibraryView: View {
                         .buttonStyle(.plain)
                         .font(.system(size: 10.5))
                         .foregroundColor(InterfaceStyle.muted)
+                        .contentShape(Rectangle())
                         .disabled(history.records.isEmpty)
                 }
                 Text("最近 100 条 · 自动执行不计入")
@@ -245,6 +246,7 @@ struct HistoryLibraryView: View {
                         .buttonStyle(.plain)
                         .font(.system(size: 10))
                         .foregroundColor(InterfaceStyle.selectedText)
+                        .contentShape(Rectangle())
                     }
                     .padding(.top, 18)
                 }

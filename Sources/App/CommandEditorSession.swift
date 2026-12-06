@@ -33,4 +33,6 @@ struct CommandEditorSession: Equatable {
     var showsInspector: Bool { mode != .empty }
 
     var isDirty: Bool { draft.isDirty(comparedTo: original) }
+
+    var canDelete: Bool { original != nil }
 }

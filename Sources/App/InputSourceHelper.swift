@@ -38,13 +38,19 @@ enum InputSourceHelper {
                 localizedName = sourceID
             }
 
-            guard !localizedName.contains("&"), !localizedName.contains(".") else { continue }
             sources.append((id: sourceID, name: localizedName))
         }
 
-        let result = sources.sorted { $0.name < $1.name }
+        let result = filterAndSort(sources)
         cachedSources = result
         return result
+    }
+
+    /// 仅按显示名称排除含 `&` 或 `.` 的项，保留 ID 含 `.` 的常规输入法并按名称排序。
+    static func filterAndSort(_ rawSources: [(id: String, name: String)]) -> [(id: String, name: String)] {
+        rawSources
+            .filter { !$0.name.contains("&") && !$0.name.contains(".") }
+            .sorted { $0.name < $1.name }
     }
 
     /// 获取当前输入法 ID

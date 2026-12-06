@@ -35,4 +35,12 @@ final class CommandEditorSessionTests: XCTestCase {
         session.draft.name = "新名"
         XCTAssertTrue(session.isDirty)
     }
+
+    func testCanDeleteDependsOnExistingIdentityRatherThanNonEmptyName() {
+        let importedWithEmptyName = Command(name: "", command: "echo imported")
+
+        XCTAssertTrue(CommandEditorSession.existing(importedWithEmptyName).canDelete)
+        XCTAssertFalse(CommandEditorSession.newCommand().canDelete)
+        XCTAssertFalse(CommandEditorSession.empty.canDelete)
+    }
 }

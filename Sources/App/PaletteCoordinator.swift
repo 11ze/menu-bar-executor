@@ -33,7 +33,10 @@ final class PaletteCoordinator: ObservableObject {
     static let shared = PaletteCoordinator(settingsManager: .shared)
 
     @Published var searchText: String = "" {
-        didSet { rebuild(with: settingsManager.settings, resetSelection: searchText != oldValue) }
+        didSet {
+            guard !isResetting else { return }
+            rebuild(with: settingsManager.settings, resetSelection: searchText != oldValue)
+        }
     }
     @Published private(set) var listModel: PaletteListModel
     @Published var autoExecuteResults: [UUID: AutoExecuteState] = [:]
@@ -46,6 +49,7 @@ final class PaletteCoordinator: ObservableObject {
     private var autoExecuteGeneration = 0
     private var activeAutoCancellations: [UUID: () -> Void] = [:]
     private var visibleCommandIDs: Set<UUID> = []
+    private var isResetting = false
 
     init(
         settingsManager: AppSettingsManager,
@@ -171,15 +175,12 @@ final class PaletteCoordinator: ObservableObject {
     }
 
     func reset() {
-        // 取消尚未完成的旧轮次进程，并使任何竞态回调失效。
+        // 取消尚未完成的旧轮次进程，并使任何竞态回调失效；合并为单次 rebuild，避免发布中间态。
         cancelAutoCommands()
-        // 复刻原顺序：先清选中，再清搜索（触发 rebuild）
-        listModel = PaletteListModel(
-            items: listModel.items,
-            selectedIndex: 0,
-            hasAnyCommands: listModel.hasAnyCommands
-        )
+        isResetting = true
         searchText = ""
+        isResetting = false
+        rebuild(with: settingsManager.settings, resetSelection: true)
         autoExecuteResults.removeAll()
         scrollRequest = nil
     }

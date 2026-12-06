@@ -43,7 +43,13 @@ xcodebuild test -project menu-bar-executor.xcodeproj \
   -derivedDataPath /tmp/menu-bar-executor-build
 ```
 
-开发约定见 [开发规范](docs/conventions.md) 与 [领域词汇表](CONTEXT.md)。交互演示页在 [`site/`](site/index.html)，发布方式见 [设计说明](docs/interface.md#在线预览与发布)。
+运行架构与界面规范静态检查：
+
+```bash
+./scripts/lint.sh
+```
+
+交互演示页在 [`site/`](site/index.html)，由 `.github/workflows/pages.yml` 自动部署至 GitHub Pages。
 
 ## 发布
 
