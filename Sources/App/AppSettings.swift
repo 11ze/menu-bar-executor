@@ -223,15 +223,26 @@ final class AppSettingsManager: ObservableObject {
     private var loadError: Error?
 
     private let filePath: URL
-    private let resolvedFilePath: URL
     private let notificationManager = NotificationManager.shared
     private let applyLaunchAtLogin: @MainActor (Bool) throws -> Void
+
+    private var resolvedFilePath: URL {
+        // resolvingSymlinksInPath 对目标不存在的链接会返回链接自身，必须先读目的地。
+        if let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: filePath.path) {
+            let target = destination.hasPrefix("/")
+                ? URL(fileURLWithPath: destination)
+                : filePath.deletingLastPathComponent().appendingPathComponent(destination)
+            return target.standardizedFileURL.resolvingSymlinksInPath()
+        }
+        return filePath.resolvingSymlinksInPath()
+    }
 
     // MARK: - 文件监听
 
     private var fileMonitorSource: DispatchSourceFileSystemObject?
     private var directoryMonitorSource: DispatchSourceFileSystemObject?
     private let enableFileMonitoring: Bool
+    private let fileChangeDebounceNanoseconds: UInt64
     private var debounceTask: Task<Void, Never>?
     /// reloadSilent 乱序守卫：并发发起多次后台重载时，只应用最新一次的结果
     private var reloadToken = 0
@@ -241,22 +252,15 @@ final class AppSettingsManager: ObservableObject {
         filePath: URL,
         enableFileMonitoring: Bool = true,
         notifyLoadError: Bool = true,
+        fileChangeDebounceNanoseconds: UInt64 = 300_000_000,
         applyLaunchAtLogin: @escaping @MainActor (Bool) throws -> Void = {
             try LaunchAtLoginManager.shared.setEnabled($0)
         }
     ) {
         self.filePath = filePath
         self.enableFileMonitoring = enableFileMonitoring
+        self.fileChangeDebounceNanoseconds = fileChangeDebounceNanoseconds
         self.applyLaunchAtLogin = applyLaunchAtLogin
-        // resolvingSymlinksInPath 对目标不存在的链接会返回链接自身，必须先读目的地。
-        if let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: filePath.path) {
-            let target = destination.hasPrefix("/")
-                ? URL(fileURLWithPath: destination)
-                : filePath.deletingLastPathComponent().appendingPathComponent(destination)
-            resolvedFilePath = target.standardizedFileURL.resolvingSymlinksInPath()
-        } else {
-            resolvedFilePath = filePath.resolvingSymlinksInPath()
-        }
         load(notifyError: notifyLoadError)
         if enableFileMonitoring {
             startFileMonitoring()
@@ -305,14 +309,22 @@ final class AppSettingsManager: ObservableObject {
     private func handleFileChange() {
         // 到达这里的有外部就地写（.write）和外部原子替换（.rename/.delete）；
         // 自身 save() 的原子替换也会经旧 fd 绕一圈到达，读回相同内容后自然吸收，无需跳过标志
-        // 防抖：0.3 秒内多次变化只重载一次
+        // 防抖：默认 0.3 秒内多次变化只重载一次
         debounceTask?.cancel()
+        let debounceNs = fileChangeDebounceNanoseconds
         debounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: debounceNs)
             guard !Task.isCancelled else { return }
             self?.reloadSilent()
         }
     }
+
+    private static let sharedEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }()
 
     /// 统一解码入口：iso8601 日期策略是所有读盘路径（load / reloadSilent / importSettings）的共同契约
     nonisolated private static func decodeSettings(from data: Data) throws -> AppSettings {
@@ -323,10 +335,7 @@ final class AppSettingsManager: ObservableObject {
 
     /// 统一编码入口：所有写盘路径（save / exportSettings）共用同一格式契约，与 decodeSettings 对称
     private static func encodeSettings(_ settings: AppSettings) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(settings)
+        try sharedEncoder.encode(settings)
     }
 
     /// 自动重载（不弹通知，不弹错误）：读盘+解码在后台，主线程只应用结果，
@@ -399,10 +408,11 @@ final class AppSettingsManager: ObservableObject {
     /// 先写盘，成功后发布配置；失败保留原快照。
     private func save(_ candidate: AppSettings) throws {
         reloadToken += 1
+        let targetPath = resolvedFilePath
         let fileManager = FileManager.default
-        try fileManager.createDirectory(at: resolvedFilePath.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: targetPath.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try Self.encodeSettings(candidate)
-        try data.write(to: resolvedFilePath, options: .atomic)
+        try data.write(to: targetPath, options: .atomic)
         settings = candidate
         isLoaded = true
         lastError = nil

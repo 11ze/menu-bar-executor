@@ -199,8 +199,7 @@ struct HistoryLibraryView: View {
                     }
 
                     sectionLabel("执行内容", copyTitle: copiedCommand ? "已复制" : "复制命令") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(record.commandText, forType: .string)
+                        NSPasteboard.copyString(record.commandText)
                         copiedCommand = true
                     }
                     Text(record.commandText)
@@ -213,8 +212,7 @@ struct HistoryLibraryView: View {
                         .cornerRadius(7)
 
                     sectionLabel("输出结果", copyTitle: copiedOutput ? "已复制" : "复制输出") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(record.output ?? "", forType: .string)
+                        NSPasteboard.copyString(record.output ?? "")
                         copiedOutput = true
                     }
                     ScrollView {
@@ -281,28 +279,37 @@ struct HistoryLibraryView: View {
         .padding(.bottom, 7)
     }
 
+    private static let dayLabelFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日"
+        return formatter
+    }()
+
     private func dayLabel(_ record: ExecutionRecord) -> String {
         let calendar = Calendar.current
         if calendar.isDateInToday(record.executedAt) { return "今天" }
         if calendar.isDateInYesterday(record.executedAt) { return "昨天" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日"
-        return formatter.string(from: record.executedAt)
+        return Self.dayLabelFormatter.string(from: record.executedAt)
+    }
+
+    private func revealRecord(_ record: ExecutionRecord) {
+        let next = ExecutionHistory.filtersEnsuringVisibility(
+            of: record,
+            searchText: searchText,
+            onlyFailed: onlyFailed
+        )
+        searchText = next.searchText
+        onlyFailed = next.onlyFailed
+        selectedID = record.id
+        scrollTargetID = record.id
     }
 
     private func consumeRequestedRecord() {
         guard let id = navigation.requestedHistoryRecordID else { return }
         navigation.requestedHistoryRecordID = nil
         guard let record = history.records.first(where: { $0.id == id }) else { return }
-        if !searchText.isEmpty && !CommandSearchMatcher.matches(record.commandName, query: searchText) {
-            searchText = ""
-        }
-        if onlyFailed && record.success {
-            onlyFailed = false
-        }
-        selectedID = record.id
-        scrollTargetID = record.id
+        revealRecord(record)
     }
 
     private func rerun(_ record: ExecutionRecord) {
@@ -312,8 +319,7 @@ struct HistoryLibraryView: View {
         CommandExecutor.shared.execute(command: command, mode: .userInitiated) { _ in
             rerunningRecordID = nil
             if let newest = history.records.first {
-                selectedID = newest.id
-                scrollTargetID = newest.id
+                revealRecord(newest)
             }
         }
     }

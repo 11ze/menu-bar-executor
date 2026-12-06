@@ -99,7 +99,6 @@ struct LibrarySidebar: View {
                  ? "将删除分组「\(group)」，组内 \(count) 条命令会移入「未分组」，不会被删除。"
                  : "将删除空分组「\(group)」。")
         }
-        .settingsErrorAlert()
     }
 
     private var isAllActive: Bool {

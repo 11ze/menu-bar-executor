@@ -47,15 +47,10 @@ enum InterfaceStyle {
     }
 }
 
-struct Keycap: View {
-    let text: String
-
-    var body: some View {
-        Text(text).font(.system(size: 11)).foregroundColor(InterfaceStyle.muted)
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(InterfaceStyle.surface)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(InterfaceStyle.line, lineWidth: 1))
-            .cornerRadius(4).fixedSize()
+extension NSPasteboard {
+    static func copyString(_ value: String) {
+        general.clearContents()
+        general.setString(value, forType: .string)
     }
 }
 
@@ -66,14 +61,7 @@ struct ToolbarSearchField: View {
 
     var body: some View {
         NativeSearchField(placeholder: placeholder, text: $text, focused: $focused)
-            .frame(height: 34)
-            .background(InterfaceStyle.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(focused ? InterfaceStyle.selectedText : InterfaceStyle.line, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
+            .modifier(InterfaceFieldChrome(focused: focused, height: 34, cornerRadius: 8))
     }
 }
 
@@ -160,45 +148,6 @@ extension NSTextField {
             guard let self else { return }
             let focused = self.currentEditor().map { self.window?.firstResponder === $0 } ?? false
             onFocusChange?(focused)
-        }
-    }
-}
-
-struct CommandRowButtonStyle: ButtonStyle {
-    /// 整行悬停或聚焦时显现边框；静止时只留文字（或按 invisibleWhenIdle 隐藏视觉但保留焦点链）。
-    var revealed = true
-    var invisibleWhenIdle = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        RowLabel(
-            label: configuration.label,
-            pressed: configuration.isPressed,
-            revealed: revealed,
-            invisibleWhenIdle: invisibleWhenIdle
-        )
-    }
-
-    private struct RowLabel: View {
-        let label: ButtonStyleConfiguration.Label
-        let pressed: Bool
-        let revealed: Bool
-        let invisibleWhenIdle: Bool
-        @State private var hovered = false
-        @Environment(\.isEnabled) private var enabled
-        @Environment(\.isFocused) private var focused
-
-        var body: some View {
-            let highlighted = enabled && (hovered || pressed)
-            let visible = enabled && (revealed || hovered || pressed || focused)
-            let targetOpacity: Double = !enabled ? 0.4 : (invisibleWhenIdle && !visible ? 0 : 1)
-            label.font(.system(size: 12))
-                .foregroundColor(highlighted ? InterfaceStyle.selectedText : (visible ? InterfaceStyle.text : InterfaceStyle.muted))
-                .padding(.horizontal, 8).frame(height: 26)
-                .background(highlighted ? InterfaceStyle.selection : (visible ? InterfaceStyle.surface : Color.clear))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(focused ? InterfaceStyle.selectedText : (visible ? InterfaceStyle.line : Color.clear), lineWidth: focused ? 2 : 1))
-                .cornerRadius(7).contentShape(Rectangle())
-                .opacity(targetOpacity)
-                .onHover { hovered = $0 }
         }
     }
 }
@@ -339,17 +288,19 @@ struct InterfaceCheckboxToggleStyle: ToggleStyle {
     }
 }
 
-/// 表单单行 36pt 圆角框外观：供单行输入框与分组组合框共用。
+/// 表单/搜索框统一圆角边框外观。
 struct InterfaceFieldChrome: ViewModifier {
     let focused: Bool
+    var height: CGFloat = 36
+    var cornerRadius: CGFloat = 7
 
     func body(content: Content) -> some View {
         content
-            .frame(height: 36)
+            .frame(height: height)
             .background(InterfaceStyle.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .overlay {
-                RoundedRectangle(cornerRadius: 7)
+                RoundedRectangle(cornerRadius: cornerRadius)
                     .stroke(focused ? InterfaceStyle.selectedText : InterfaceStyle.line, lineWidth: 1)
                     .allowsHitTesting(false)
             }
@@ -690,7 +641,6 @@ final class CommandEditorTextView: NSTextView {
 
 struct WindowHeader: View {
     let title: String
-    var selectedTab: Binding<Int>?
     var showsDivider = true
 
     var body: some View {
@@ -698,12 +648,6 @@ struct WindowHeader: View {
             WindowControls().frame(width: 47, height: 14)
             Text(title).font(.system(size: 12.5, weight: .semibold))
             Spacer()
-            if let selectedTab {
-                HStack(spacing: 2) {
-                    tab("命令", index: 0, selection: selectedTab)
-                    tab("通用", index: 1, selection: selectedTab)
-                }.padding(3).background(InterfaceStyle.chrome).cornerRadius(8)
-            }
         }.padding(.horizontal, 18).frame(height: 55)
             .background(InterfaceStyle.material)
             .background(WindowDragArea())
@@ -712,19 +656,6 @@ struct WindowHeader: View {
                     InterfaceStyle.line.frame(height: 1)
                 }
             }
-    }
-
-    private func tab(_ title: String, index: Int, selection: Binding<Int>) -> some View {
-        let active = selection.wrappedValue == index
-        return Button { selection.wrappedValue = index } label: {
-            Text(title).font(.system(size: 12))
-                .foregroundColor(active ? InterfaceStyle.text : InterfaceStyle.muted)
-                .padding(.horizontal, 22).padding(.vertical, 4).frame(minHeight: 26)
-                .background(active ? InterfaceStyle.surface : .clear)
-                .cornerRadius(6)
-                .shadow(color: active ? Color.black.opacity(0.08) : .clear, radius: 1.5, x: 0, y: 1)
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -763,18 +694,5 @@ struct WindowDragArea: NSViewRepresentable {
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
-    }
-}
-
-/// SwiftUI 的 Settings 场景也使用同一窗口外观。
-struct SettingsWindowChrome: NSViewRepresentable {
-    func makeNSView(context: Context) -> ChromeView { ChromeView() }
-    func updateNSView(_ view: ChromeView, context: Context) {}
-
-    final class ChromeView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let window { InterfaceStyle.applyWindowChrome(to: window) }
-        }
     }
 }

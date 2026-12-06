@@ -8,6 +8,8 @@ final class LibraryDraftState: ObservableObject {
 
     @Published private(set) var isDirty = false
     @Published var showingDiscardAlert = false
+    /// 窗口关闭放弃草稿时递增，通知检查器同步重置会话，消除重开窗口后的脏态残留
+    @Published private(set) var discardGeneration = 0
 
     private var pendingAction: (() -> Void)?
 
@@ -18,6 +20,7 @@ final class LibraryDraftState: ObservableObject {
 
     func request(_ action: @escaping () -> Void) {
         if isDirty {
+            guard !showingDiscardAlert else { return }
             pendingAction = action
             showingDiscardAlert = true
         } else {
@@ -42,5 +45,6 @@ final class LibraryDraftState: ObservableObject {
         pendingAction = nil
         showingDiscardAlert = false
         isDirty = false
+        discardGeneration += 1
     }
 }

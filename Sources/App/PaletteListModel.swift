@@ -47,8 +47,11 @@ struct PaletteListModel: Equatable {
         previousIndex: Int
     ) -> PaletteListModel {
         let visibility = GroupVisibility(hiddenGroups: hiddenGroups, hideUngrouped: hideUngrouped)
-        let visible = CommandsManager.visibleCommands(from: commands, visibility: visibility)
-        let filtered = CommandsManager.filteredCommands(from: visible, by: searchText)
+        let filtered = CommandSearchMatcher.filterCommands(
+            commands,
+            query: searchText,
+            where: visibility.isCommandVisible
+        )
         let items = buildItems(from: filtered, groupOrder: groupOrder)
         return PaletteListModel(
             items: items,
@@ -79,7 +82,8 @@ struct PaletteListModel: Equatable {
 
     /// 向上导航：跳过组头，到顶返回 nil
     func movedUp() -> PaletteListModel? {
-        var index = selectedIndex - 1
+        guard !items.isEmpty else { return nil }
+        var index = min(selectedIndex - 1, items.count - 1)
         while index >= 0 && !items[index].isCommand { index -= 1 }
         guard index >= 0 else { return nil }
         return updatingSelectedIndex(index)
@@ -87,17 +91,53 @@ struct PaletteListModel: Equatable {
 
     /// 向下导航：跳过组头，到底返回 nil
     func movedDown() -> PaletteListModel? {
-        var index = selectedIndex + 1
+        guard !items.isEmpty else { return nil }
+        var index = max(selectedIndex + 1, 0)
         while index < items.count && !items[index].isCommand { index += 1 }
         guard index < items.count else { return nil }
         return updatingSelectedIndex(index)
     }
 
     private static func buildItems(from commands: [Command], groupOrder: [String]?) -> [PaletteItem] {
-        let grouped = Dictionary(grouping: commands, by: { CommandsManager.normalizedGroup($0.group) })
-        let sortedGroups = CommandsManager.sortedGroupNames(from: commands, groupOrder: groupOrder)
+        guard !commands.isEmpty else { return [] }
+        var grouped: [String?: [Command]] = [:]
+        var appearanceOrder: [String?] = []
+        for cmd in commands {
+            let g = CommandsManager.normalizedGroup(cmd.group)
+            if grouped[g] == nil {
+                appearanceOrder.append(g)
+                grouped[g] = [cmd]
+            } else {
+                grouped[g]!.append(cmd)
+            }
+        }
+
+        let sortedGroups: [String?]
+        if let order = groupOrder {
+            var seenOrdered = Set<String>()
+            var ordered: [String?] = []
+            for raw in order {
+                if let name = CommandsManager.normalizedGroup(raw),
+                   grouped[name] != nil,
+                   seenOrdered.insert(name).inserted {
+                    ordered.append(name)
+                }
+            }
+            for g in appearanceOrder {
+                if let name = g, !seenOrdered.contains(name) {
+                    ordered.append(name)
+                }
+            }
+            if grouped[nil] != nil {
+                ordered.append(nil)
+            }
+            sortedGroups = ordered
+        } else {
+            sortedGroups = appearanceOrder
+        }
 
         var items: [PaletteItem] = []
+        items.reserveCapacity(commands.count + sortedGroups.count)
         var displayIndex = 1
         for group in sortedGroups {
             guard let groupCommands = grouped[group] else { continue }

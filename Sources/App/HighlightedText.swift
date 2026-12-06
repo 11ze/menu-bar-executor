@@ -56,7 +56,8 @@ extension String {
         var startIndex = self.startIndex
 
         while startIndex < endIndex {
-            guard let range = range(of: substring, options: options, range: startIndex..<endIndex) else {
+            guard let range = range(of: substring, options: options, range: startIndex..<endIndex),
+                  !range.isEmpty else {
                 break
             }
             result.append(range)

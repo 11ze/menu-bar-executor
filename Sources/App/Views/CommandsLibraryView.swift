@@ -9,13 +9,6 @@ struct CommandsLibraryView: View {
 
     @State private var searchText = ""
     @State private var session = CommandEditorSession.empty
-    @State private var pendingAction: PendingAction?
-    @State private var showingDiscard = false
-
-    private enum PendingAction {
-        case select(UUID)
-        case create
-    }
 
     private var sections: [CommandLibrarySection] {
         CommandLibraryModel.sections(
@@ -60,17 +53,9 @@ struct CommandsLibraryView: View {
         .onChange(of: session.draft) {
             draftState.setDirty(session.isDirty)
         }
-        .alert("放弃未保存的更改？", isPresented: $showingDiscard) {
-            Button("取消", role: .cancel) { pendingAction = nil }
-            Button("放弃更改", role: .destructive) {
-                let action = pendingAction
-                pendingAction = nil
-                apply(action)
-            }
-        } message: {
-            Text("当前检查器有未保存的修改。")
+        .onChange(of: draftState.discardGeneration) {
+            if session.isDirty { cancel() }
         }
-        .settingsErrorAlert()
     }
 
     private var listColumn: some View {
@@ -268,39 +253,27 @@ struct CommandsLibraryView: View {
             draftState.setDirty(false)
             return
         }
-        select(first.id)
+        select(first.id, forceReload: session.isDirty && !draftState.isDirty)
     }
 
-    private func select(_ id: UUID, discardingChanges: Bool = false) {
-        guard id != session.selectedID || session.isNew else { return }
-        if !discardingChanges && session.isDirty && draftState.isDirty {
-            pendingAction = .select(id)
-            showingDiscard = true
-            return
+    private func select(_ id: UUID, forceReload: Bool = false) {
+        guard forceReload || id != session.selectedID || session.isNew else { return }
+        let apply = {
+            guard let command = manager.commands.first(where: { $0.id == id }) else { return }
+            session = .existing(command)
+            draftState.setDirty(false)
         }
-        guard let command = manager.commands.first(where: { $0.id == id }) else { return }
-        session = .existing(command)
-        draftState.setDirty(false)
-    }
-
-    private func startNewCommand(discardingChanges: Bool = false) {
-        if !discardingChanges && session.isDirty && draftState.isDirty {
-            pendingAction = .create
-            showingDiscard = true
-            return
+        if forceReload {
+            apply()
+        } else {
+            draftState.request(apply)
         }
-        session = .newCommand()
-        draftState.setDirty(false)
     }
 
-    private func apply(_ action: PendingAction?) {
-        switch action {
-        case .select(let id):
-            select(id, discardingChanges: true)
-        case .create:
-            startNewCommand(discardingChanges: true)
-        case .none:
-            break
+    private func startNewCommand() {
+        draftState.request {
+            session = .newCommand()
+            draftState.setDirty(false)
         }
     }
 
@@ -330,7 +303,7 @@ struct CommandsLibraryView: View {
 
     private func duplicate() {
         guard let original = session.original, let copy = manager.duplicateCommand(id: original.id) else { return }
-        select(copy.id, discardingChanges: true)
+        select(copy.id, forceReload: true)
     }
 
     private func handleDrop(_ providers: [NSItemProvider], targetID: UUID) -> Bool {

@@ -204,9 +204,13 @@ final class AppSettingsManagerTests: XCTestCase {
     func testDeletedFileCanBeRecreatedAndThenEditedInPlace() async throws {
         let fileURL = makeFileURL()
         try Data(#"{"commands": []}"#.utf8).write(to: fileURL)
-        let manager = AppSettingsManager(filePath: fileURL, enableFileMonitoring: true)
+        let manager = AppSettingsManager(
+            filePath: fileURL,
+            enableFileMonitoring: true,
+            fileChangeDebounceNanoseconds: 30_000_000
+        )
         try FileManager.default.removeItem(at: fileURL)
-        try await Task.sleep(nanoseconds: 600_000_000)
+        try await Task.sleep(nanoseconds: 120_000_000)
         try Data(#"{"commands": [], "skippedVersion": "recreated"}"#.utf8).write(to: fileURL)
         try await waitUntil(timeout: 3) { manager.settings.skippedVersion == "recreated" }
         try Data(#"{"commands": [], "skippedVersion": "edited"}"#.utf8).write(to: fileURL)
@@ -216,12 +220,16 @@ final class AppSettingsManagerTests: XCTestCase {
     @MainActor
     func testDisabledMonitoringStaysDisabledAfterSaveAndReload() async throws {
         let fileURL = makeFileURL()
-        let manager = AppSettingsManager(filePath: fileURL, enableFileMonitoring: false)
+        let manager = AppSettingsManager(
+            filePath: fileURL,
+            enableFileMonitoring: false,
+            fileChangeDebounceNanoseconds: 30_000_000
+        )
         manager.setSkippedVersion("saved")
         manager.reloadSilent()
-        try await Task.sleep(nanoseconds: 400_000_000)
+        try await Task.sleep(nanoseconds: 120_000_000)
         try Data(#"{"commands": [], "skippedVersion": "external"}"#.utf8).write(to: fileURL)
-        try await Task.sleep(nanoseconds: 700_000_000)
+        try await Task.sleep(nanoseconds: 150_000_000)
         XCTAssertEqual(manager.settings.skippedVersion, "saved")
     }
 
@@ -431,7 +439,7 @@ final class AppSettingsManagerTests: XCTestCase {
         XCTAssertEqual(manager.settings.skippedVersion, "9.9.9")
 
         // 让在飞重载的主线程应用块回来：token 已失效，不得盖回 1.0.0
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(nanoseconds: 120_000_000)
         XCTAssertEqual(manager.settings.skippedVersion, "9.9.9")
     }
 
@@ -460,11 +468,15 @@ final class AppSettingsManagerTests: XCTestCase {
         let fileURL = makeFileURL()
         try Data(#"{"commands": []}"#.utf8).write(to: fileURL)
 
-        let manager = AppSettingsManager(filePath: fileURL, enableFileMonitoring: true)
+        let manager = AppSettingsManager(
+            filePath: fileURL,
+            enableFileMonitoring: true,
+            fileChangeDebounceNanoseconds: 30_000_000
+        )
 
         try atomicallyReplace(fileURL: fileURL, with: Data("not json at all".utf8))
-        // 等防抖 0.3s + 后台读盘跑完，失败路径对监听的影响已定型
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        // 等防抖 + 后台读盘跑完，失败路径对监听的影响已定型
+        try await Task.sleep(nanoseconds: 150_000_000)
 
         // 就地修复（同 inode，只产生 .write 事件）
         try Data(#"{"commands": [], "skippedVersion": "6.6.6"}"#.utf8).write(to: fileURL)
@@ -552,7 +564,7 @@ final class AppSettingsManagerTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return }
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(nanoseconds: 15_000_000)
         }
         XCTFail("等待条件超时（\(timeout)s）")
     }

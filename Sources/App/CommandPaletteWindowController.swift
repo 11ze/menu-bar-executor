@@ -86,6 +86,7 @@ final class CommandPaletteWindowController: NSWindowController {
     private var preferredHeight: CGFloat?
     private var cancellables = Set<AnyCancellable>()
     private var autoExecuteWorkItem: DispatchWorkItem?
+    private var visibilityToken = 0
     private let resultControls = NSHashTable<PaletteResultButton>.weakObjects()
     var resultPopoverIsPresented = false
     var isSearchFocused = true
@@ -221,6 +222,7 @@ final class CommandPaletteWindowController: NSWindowController {
     }
 
     func show() {
+        visibilityToken += 1
         // 已可见时不再重置透明度，避免打断正在进行的淡入造成闪烁
         let isFreshShow = !isPanelVisible
 
@@ -273,6 +275,8 @@ final class CommandPaletteWindowController: NSWindowController {
     /// 同步 orderOut（无动画），返回后面板已从屏幕移除，调用方可立即继续后续动作
     func hide() {
         guard isPanelVisible else { return }
+        visibilityToken += 1
+        let hideToken = visibilityToken
         keyMonitor.stop()
         autoExecuteWorkItem?.cancel()
         autoExecuteWorkItem = nil
@@ -295,7 +299,8 @@ final class CommandPaletteWindowController: NSWindowController {
         // 必须在 orderOut 之后执行：.nonactivatingPanel 的 orderOut 会触发系统
         // 恢复活跃应用的记忆输入法，覆盖我们在 orderOut 之前设置的输入法。
         if let restoreID {
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.visibilityToken == hideToken else { return }
                 guard InputSourceHelper.currentInputSourceID() != restoreID else { return }
                 _ = InputSourceHelper.switchToInputSource(id: restoreID)
             }

@@ -3,6 +3,7 @@ import SwiftUI
 struct LibraryWindowView: View {
     @ObservedObject private var navigation = LibraryNavigationState.shared
     @ObservedObject private var draftState = LibraryDraftState.shared
+    @ObservedObject private var settings = AppSettingsManager.shared
 
     var body: some View {
         GeometryReader { proxy in
@@ -27,6 +28,14 @@ struct LibraryWindowView: View {
             Button("放弃更改", role: .destructive) { draftState.confirm() }
         } message: {
             Text("当前检查器有未保存的修改。")
+        }
+        .alert("操作失败", isPresented: Binding(
+            get: { settings.lastError != nil },
+            set: { if !$0 { settings.lastError = nil } }
+        )) {
+            Button("确定", role: .cancel) { settings.lastError = nil }
+        } message: {
+            Text(settings.lastError?.errorDescription ?? "未知错误")
         }
     }
 

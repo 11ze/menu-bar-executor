@@ -2,6 +2,27 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeyboardShortcuts
 
+struct SettingsLibraryView: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("设置")
+                    .font(.system(size: 20, weight: .semibold))
+                Spacer()
+                Text(UpdateManager.shared.getCurrentVersion())
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundColor(InterfaceStyle.muted)
+            }
+            .padding(.horizontal, 26)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
+
+            GeneralSettingsView()
+        }
+        .background(InterfaceStyle.subtle)
+    }
+}
+
 struct GeneralSettingsView: View {
     @ObservedObject private var settings = AppSettingsManager.shared
     @ObservedObject private var manager = CommandsManager.shared
@@ -56,7 +77,9 @@ struct GeneralSettingsView: View {
                         }
                         settingRow("系统通知", detail: "每条命令可单独设置完成通知。") {
                             Button("打开系统设置 ↗") {
-                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.notifications")!)
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
+                                    NSWorkspace.shared.open(url)
+                                }
                             }
                         }
                         Divider()
@@ -99,7 +122,8 @@ struct GeneralSettingsView: View {
             paletteShortcut = KeyboardShortcuts.getShortcut(for: .commandPalette)
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-            paletteShortcut = KeyboardShortcuts.getShortcut(for: .commandPalette)
+            let next = KeyboardShortcuts.getShortcut(for: .commandPalette)
+            if next != paletteShortcut { paletteShortcut = next }
         }
         .alert("确认导入", isPresented: $showingImportConfirmation) {
             Button("导入", role: .destructive) {
@@ -109,14 +133,6 @@ struct GeneralSettingsView: View {
             Button("取消", role: .cancel) { importURL = nil }
         } message: {
             Text("导入将覆盖当前所有设置（包括命令和面板配置），确定要继续吗？")
-        }
-        .alert("操作失败", isPresented: Binding(
-            get: { settings.lastError != nil },
-            set: { if !$0 { settings.lastError = nil } }
-        )) {
-            Button("确定", role: .cancel) { settings.lastError = nil }
-        } message: {
-            Text(settings.lastError?.errorDescription ?? "未知错误")
         }
     }
 

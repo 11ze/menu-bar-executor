@@ -103,28 +103,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func showSuccess(commandName: String, output: String?, recordID: UUID? = nil) {
-        let content = UNMutableNotificationContent()
-        content.title = Self.appName
-        content.subtitle = "命令: \(commandName)"
-
-        // output 去掉首尾空白
-        let output = output?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if let output = output?.truncated(to: 100), !output.isEmpty {
-            content.body = "输出: \(output)"
-        }
-
-        content.userInfo = Self.executionNotificationUserInfo(recordID: recordID)
-        content.sound = .default
-        postNotification(content)
+        let trimmed = output?.trimmingCharacters(in: .whitespacesAndNewlines).truncated(to: 100)
+        let body = (trimmed?.isEmpty == false) ? "输出: \(trimmed!)" : nil
+        post(subtitle: "命令: \(commandName)", body: body, userInfo: Self.executionNotificationUserInfo(recordID: recordID))
     }
 
     nonisolated static func failureBody(error: String, output: String?) -> String {
         let trimmedError = error.trimmingCharacters(in: .whitespacesAndNewlines)
-        let truncatedError = trimmedError.truncated(to: 100)
         let trimmedOutput = output?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        var body = "错误: \(truncatedError)"
+        var body = "错误: \(trimmedError.truncated(to: 100))"
         if let trimmedOutput, !trimmedOutput.isEmpty, trimmedOutput != trimmedError {
             body += "\n输出: \(trimmedOutput.truncated(to: 100))"
         }
@@ -132,53 +119,31 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func showFailure(commandName: String, error: String, output: String?, recordID: UUID? = nil) {
-        let content = UNMutableNotificationContent()
-        content.title = Self.appName
-        content.subtitle = "命令: \(commandName)"
-        content.body = Self.failureBody(error: error, output: output)
-        content.userInfo = Self.executionNotificationUserInfo(recordID: recordID)
-        content.sound = .default
-        postNotification(content)
+        post(
+            subtitle: "命令: \(commandName)",
+            body: Self.failureBody(error: error, output: output),
+            userInfo: Self.executionNotificationUserInfo(recordID: recordID)
+        )
     }
 
     func showReloadSuccess() {
-        let content = UNMutableNotificationContent()
-        content.title = Self.appName
-        content.body = "配置已重载: 命令列表已更新"
-        content.sound = .default
-        postNotification(content)
+        post(body: "配置已重载: 命令列表已更新")
     }
 
     func showConfigLoadError(_ error: Error) {
-        let content = UNMutableNotificationContent()
-        content.title = Self.appName
-        content.body = "配置加载失败: \(error.localizedDescription)"
-        content.sound = .default
-        postNotification(content)
+        post(body: "配置加载失败: \(error.localizedDescription)")
     }
 
-    /// 显示更新可用通知
-    /// - Parameters:
-    ///   - version: 最新版本号
-    ///   - action: 点击通知后的回调
     func showUpdateAvailable(version: String, action: @escaping () -> Void) {
         updateActionHandler = action
-
-        let content = UNMutableNotificationContent()
-        content.title = Self.appName
-        content.body = "发现新版本 \(version)，点击下载"
-        content.sound = .default
-        content.categoryIdentifier = Self.updateNotificationIdentifier
-
-        let request = UNNotificationRequest(
+        post(
+            body: "发现新版本 \(version)，点击下载",
+            category: Self.updateNotificationIdentifier,
             identifier: Self.updateNotificationIdentifier,
-            content: content,
-            trigger: nil
+            reportError: false
         )
-        UNUserNotificationCenter.current().add(request)
     }
 
-    /// 注册更新通知类别
     private func registerUpdateNotificationCategory() {
         let category = UNNotificationCategory(
             identifier: Self.updateNotificationIdentifier,
@@ -189,18 +154,28 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().setNotificationCategories([category])
     }
 
-    private func postNotification(_ content: UNMutableNotificationContent) {
-        let request = UNNotificationRequest(
-            identifier: UUID().uuidString,
-            content: content,
-            trigger: nil
-        )
-        UNUserNotificationCenter.current().add(request) { [weak self] error in
-            Task { @MainActor in
-                if let error = error {
-                    self?.showErrorAlert("通知发送失败: \(error.localizedDescription)")
-                }
+    private func post(
+        subtitle: String? = nil,
+        body: String? = nil,
+        userInfo: [AnyHashable: Any] = [:],
+        category: String? = nil,
+        identifier: String = UUID().uuidString,
+        reportError: Bool = true
+    ) {
+        let content = UNMutableNotificationContent()
+        content.title = Self.appName
+        if let subtitle { content.subtitle = subtitle }
+        if let body { content.body = body }
+        if !userInfo.isEmpty { content.userInfo = userInfo }
+        if let category { content.categoryIdentifier = category }
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        if reportError {
+            UNUserNotificationCenter.current().add(request) { [weak self] error in
+                if let error { Task { @MainActor in self?.showErrorAlert("通知发送失败: \(error.localizedDescription)") } }
             }
+        } else {
+            UNUserNotificationCenter.current().add(request)
         }
     }
 

@@ -37,10 +37,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             CommandPaletteWindowController.shared.toggle()
         }
 
-        // 预热面板窗口，首次呼出免付建窗成本；延一拍不拖启动
+        // 预热面板窗口与 login 环境快照，首次呼出/直接执行免付冷启动成本；延一拍不拖启动
         DispatchQueue.main.async {
             CommandPaletteWindowController.prewarm()
         }
+        CommandExecutor.prewarmLoginEnvironment()
 
         guard !TestEnvironment.isRunning() else { return }
 
@@ -78,52 +79,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem?.button else { return }
 
         let menu = NSMenu()
-
-        let settingsItem = NSMenuItem(
-            title: "设置",
-            action: #selector(openSettings),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
-        let reloadItem = NSMenuItem(
-            title: "重载设置",
-            action: #selector(reloadConfig),
-            keyEquivalent: "r"
-        )
-        reloadItem.target = self
-        reloadItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(reloadItem)
-
-        let historyItem = NSMenuItem(
-            title: "执行历史",
-            action: #selector(openHistory),
-            keyEquivalent: "h"
-        )
-        historyItem.target = self
-        historyItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(historyItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let checkUpdateItem = NSMenuItem(
-            title: "检查更新",
-            action: #selector(checkForUpdates),
-            keyEquivalent: ""
-        )
-        checkUpdateItem.target = self
-        menu.addItem(checkUpdateItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let quitItem = NSMenuItem(
-            title: "退出",
-            action: #selector(quitApp),
-            keyEquivalent: "q"
-        )
-        quitItem.target = self
-        menu.addItem(quitItem)
+        func addItem(_ title: String, action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = []) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            if !modifiers.isEmpty { item.keyEquivalentModifierMask = modifiers }
+            menu.addItem(item)
+        }
+        addItem("设置", action: #selector(openSettings), key: ",")
+        addItem("重载设置", action: #selector(reloadConfig), key: "r", modifiers: [.command])
+        addItem("执行历史", action: #selector(openHistory), key: "h", modifiers: [.command])
+        menu.addItem(.separator())
+        addItem("检查更新", action: #selector(checkForUpdates))
+        menu.addItem(.separator())
+        addItem("退出", action: #selector(quitApp), key: "q")
 
         button.menu = menu
         button.action = #selector(statusBarButtonClicked(_:))

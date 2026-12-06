@@ -34,11 +34,122 @@ private final class CancellationState: @unchecked Sendable {
 enum ProcessRunner {
     static let defaultMaxOutputBytes = 256 * 1024
 
+    private static let envLock = NSLock()
+    private static var cachedLoginEnv: [String: String]?
+    private static var cachedPathDirs: [String] = []
+    private static var executableCache: [String: URL] = [:]
+
+    /// 懒加载并缓存 login shell 环境变量（仅首次执行一次 `/bin/zsh -l -c env -0`），
+    /// 避免 directExecution 每次调用重复触发 `/etc/zprofile` 的 `path_helper` 子进程开销。
+    static func loginEnvironment() -> [String: String] {
+        envLock.lock()
+        if let cached = cachedLoginEnv {
+            envLock.unlock()
+            return cached
+        }
+        envLock.unlock()
+
+        let captured = captureLoginEnvironment() ?? ProcessInfo.processInfo.environment
+        let pathDirs = (captured["PATH"] ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+            .split(separator: ":")
+            .map(String.init)
+
+        envLock.lock()
+        cachedLoginEnv = captured
+        cachedPathDirs = pathDirs
+        executableCache.removeAll(keepingCapacity: true)
+        envLock.unlock()
+        return captured
+    }
+
+    static func resolveExecutable(_ name: String, in environment: [String: String]) -> URL? {
+        if name.hasPrefix("/") {
+            return FileManager.default.isExecutableFile(atPath: name) ? URL(fileURLWithPath: name) : nil
+        }
+        envLock.lock()
+        if let hit = executableCache[name] {
+            envLock.unlock()
+            return hit
+        }
+        let dirs = cachedPathDirs.isEmpty
+            ? (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+            : cachedPathDirs
+        envLock.unlock()
+
+        let fm = FileManager.default
+        for dir in dirs where !dir.isEmpty {
+            let candidate = dir.hasSuffix("/") ? "\(dir)\(name)" : "\(dir)/\(name)"
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: candidate, isDirectory: &isDir), !isDir.boolValue,
+               fm.isExecutableFile(atPath: candidate) {
+                let url = URL(fileURLWithPath: candidate)
+                envLock.lock()
+                executableCache[name] = url
+                envLock.unlock()
+                return url
+            }
+        }
+        return nil
+    }
+
+    private static func captureLoginEnvironment() -> [String: String]? {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-l", "-c", "/usr/bin/env -0"]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            pipe.fileHandleForWriting.closeFile()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            var env: [String: String] = [:]
+            for slice in data.split(separator: 0) {
+                guard let entry = String(data: slice, encoding: .utf8),
+                      let eq = entry.firstIndex(of: "=") else { continue }
+                let key = String(entry[..<eq])
+                let val = String(entry[entry.index(after: eq)...])
+                env[key] = val
+            }
+            return env.isEmpty ? nil : env
+        } catch {
+            return nil
+        }
+    }
+
+    /// 字节上限截断可能劈裂末尾多字节 UTF-8 序列；向前回退到完整标量边界。
+    static func trimmedTrailingIncompleteUTF8(_ data: Data) -> Data {
+        guard !data.isEmpty else { return data }
+        var start = data.count - 1
+        var continuations = 0
+        while start > 0 && (data[start] & 0xC0) == 0x80 && continuations < 3 {
+            start -= 1
+            continuations += 1
+        }
+        let lead = data[start]
+        let expectedLength: Int
+        if lead < 0x80 {
+            expectedLength = 1
+        } else if (lead & 0xE0) == 0xC0 {
+            expectedLength = 2
+        } else if (lead & 0xF0) == 0xE0 {
+            expectedLength = 3
+        } else if (lead & 0xF8) == 0xF0 {
+            expectedLength = 4
+        } else {
+            return data
+        }
+        return data.count - start < expectedLength ? data.prefix(start) : data
+    }
+
     @discardableResult
     static func run(
         executableURL: URL,
         arguments: [String],
         workingDirectory: URL?,
+        environment: [String: String]? = nil,
         timeout: TimeInterval,
         maxOutputBytes: Int = defaultMaxOutputBytes,
         completion: @escaping @MainActor (ExecutionResult) -> Void
@@ -52,6 +163,9 @@ enum ProcessRunner {
         run.process.executableURL = executableURL
         run.process.arguments = arguments
         run.process.currentDirectoryURL = workingDirectory
+        if let environment {
+            run.process.environment = environment
+        }
         run.start(timeout: timeout)
         return ProcessHandle { [weak run] in
             cancellationState.cancel()
@@ -61,9 +175,14 @@ enum ProcessRunner {
 }
 
 private final class ProcessRun: @unchecked Sendable {
+    private static let sharedTargetQueue = DispatchQueue(
+        label: "com.menu-bar-executor.process-pool",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
     let process = Process()
     private let pipe = Pipe()
-    private let queue = DispatchQueue(label: "com.menu-bar-executor.process")
+    private let queue = DispatchQueue(label: "com.menu-bar-executor.process", target: ProcessRun.sharedTargetQueue)
     private let maxOutputBytes: Int
     private let cancellationState: CancellationState
     private let completion: @MainActor (ExecutionResult) -> Void
@@ -146,68 +265,46 @@ private final class ProcessRun: @unchecked Sendable {
 
     private func readOutput() {
         guard !finished else { return }
-        var buffer = [UInt8](repeating: 0, count: 16_384)
-        for _ in 0..<64 {
-            let count = read(pipe.fileHandleForReading.fileDescriptor, &buffer, buffer.count)
-            if count > 0 {
-                let remaining = maxOutputBytes - data.count
-                if remaining > 0 {
-                    let take = min(count, remaining)
-                    data.append(contentsOf: buffer.prefix(take))
-                    if count > remaining { outputTruncated = true }
+        let fd = pipe.fileHandleForReading.fileDescriptor
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 16_384) { buffer in
+            guard let base = buffer.baseAddress else { return }
+            for _ in 0..<64 {
+                let count = read(fd, base, buffer.count)
+                if count > 0 {
+                    let remaining = maxOutputBytes - data.count
+                    if remaining > 0 {
+                        let take = min(count, remaining)
+                        data.append(base, count: take)
+                        if count > remaining { outputTruncated = true }
+                    } else {
+                        outputTruncated = true
+                    }
+                } else if count == 0 {
+                    reachedEOF = true
+                    reader?.cancel()
+                    completeIfReady()
+                    return
+                } else if errno == EINTR {
+                    continue
+                } else if errno == EAGAIN {
+                    return
                 } else {
-                    outputTruncated = true
+                    terminateProcessGroup()
+                    finish(.failed(.commandExecutionFailed(String(cString: strerror(errno)))))
+                    return
                 }
-            } else if count == 0 {
-                reachedEOF = true
-                reader?.cancel()
-                completeIfReady()
-                return
-            } else if errno == EINTR {
-                continue
-            } else if errno == EAGAIN {
-                return
-            } else {
-                terminateProcessGroup()
-                finish(.failed(.commandExecutionFailed(String(cString: strerror(errno)))))
-                return
             }
         }
     }
 
     private func completeIfReady() {
         guard !finished, reachedEOF, let exitCode else { return }
-        let slice = outputTruncated ? Self.trimmedTrailingIncompleteUTF8(data) : data
+        let slice = outputTruncated ? ProcessRunner.trimmedTrailingIncompleteUTF8(data) : data
         var output = String(decoding: slice, as: UTF8.self)
         if outputTruncated {
             output = output.isEmpty ? "…（输出已截断）" : output + "\n…（输出已截断）"
         }
         finish(exitCode == 0 ? .success(output) : .exitedAbnormally(code: exitCode, output: output))
-    }
-
-    /// 字节上限截断可能劈裂末尾多字节 UTF-8 序列；向前回退到完整标量边界。
-    private static func trimmedTrailingIncompleteUTF8(_ data: Data) -> Data {
-        guard !data.isEmpty else { return data }
-        var start = data.count - 1
-        var continuations = 0
-        while start > 0 && (data[start] & 0xC0) == 0x80 && continuations < 3 {
-            start -= 1
-            continuations += 1
-        }
-        let lead = data[start]
-        let expectedLength: Int
-        if lead < 0x80 {
-            expectedLength = 1
-        } else if (lead & 0xE0) == 0xC0 {
-            expectedLength = 2
-        } else if (lead & 0xF0) == 0xE0 {
-            expectedLength = 3
-        } else if (lead & 0xF8) == 0xF0 {
-            expectedLength = 4
-        } else {
-            return data
-        }
-        return data.count - start < expectedLength ? data.prefix(start) : data
     }
 
     private func cleanup() {

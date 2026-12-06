@@ -12,7 +12,6 @@ struct CommandDraft: Equatable {
     var notification: Bool
     var hidden: Bool
     let commandID: UUID
-    let isNew: Bool
 
     init() {
         name = ""
@@ -24,7 +23,6 @@ struct CommandDraft: Equatable {
         notification = true
         hidden = false
         commandID = UUID()
-        isNew = true
     }
 
     init(command: Command) {
@@ -37,7 +35,6 @@ struct CommandDraft: Equatable {
         notification = command.notification
         hidden = command.hidden
         commandID = command.id
-        isNew = false
     }
 
     var canSave: Bool {
@@ -65,6 +62,6 @@ struct CommandDraft: Equatable {
             return !name.isEmpty || !commandText.isEmpty || !group.isEmpty || !workingDirectory.isEmpty
                 || autoExecute || directExecution || !notification || hidden
         }
-        return makeCommand() != original
+        return makeCommand() != CommandDraft(command: original).makeCommand()
     }
 }

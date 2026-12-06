@@ -70,6 +70,13 @@ final class CommandExecutor {
         }
     }
 
+    /// 异步预热 login shell 环境快照，避免用户首次触发直接执行命令时承担一次性启动开销
+    nonisolated static func prewarmLoginEnvironment() {
+        DispatchQueue.global(qos: .utility).async {
+            _ = ProcessRunner.loginEnvironment()
+        }
+    }
+
     /// 启动参数决策：默认加载完整 shell 配置（~/.zshrc + ~/.zprofile），
     /// 保证终端里能跑的命令（含 zshrc 函数、alias、export）这里也能跑；
     /// 直接执行跳过 ~/.zshrc 换取 10ms 级启动，但保留 login（-l）——
@@ -79,6 +86,28 @@ final class CommandExecutor {
         command.directExecution ? ["-l", "-c", command.command] : ["-i", "-l", "-c", command.command]
     }
 
+    nonisolated private static let shellMetaBytes: Set<UInt8> = Set("|&;<>()$`\"'\\*?[]~#=%!\n\r".utf8)
+    nonisolated private static let shellBuiltins: Set<String> = [
+        "cd", "export", "unset", "alias", "unalias", "source", ".", "eval", "exec", "exit",
+        "return", "set", "setopt", "shift", "trap", "umask", "wait", "jobs", "bg", "fg",
+        "kill", "echo", "printf", "test", "[", "read", "type", "which", "command", "builtin",
+        "local", "typeset", "declare", "readonly", "pushd", "popd", "dirs", "hash", "ulimit",
+        "time", "true", "false"
+    ]
+
+    /// 直接执行快路径：对不含 shell 元字符与内置命令的纯可执行调用，直接通过缓存的 login PATH
+    /// 启动目标进程（省去 fork `/bin/zsh` 与 `/etc/zprofile` 开销）；含 shell 语法时退回 `zsh -f -c` + 缓存环境。
+    nonisolated static func directExecPlan(
+        for rawCommand: String,
+        environment: [String: String]
+    ) -> (executableURL: URL, arguments: [String])? {
+        guard !rawCommand.utf8.contains(where: { shellMetaBytes.contains($0) }) else { return nil }
+        let parts = rawCommand.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        guard let first = parts.first, !first.isEmpty, !shellBuiltins.contains(first) else { return nil }
+        guard let executableURL = ProcessRunner.resolveExecutable(first, in: environment) else { return nil }
+        return (executableURL, Array(parts.dropFirst()))
+    }
+
     @discardableResult
     func execute(
         command: Command,
@@ -86,13 +115,40 @@ final class CommandExecutor {
         timeout customTimeout: TimeInterval? = nil,
         completion: (@MainActor (ExecutionResult) -> Void)? = nil
     ) -> ProcessHandle {
-        ProcessRunner.run(
+        let workingDirectory = command.workingDirectory.map {
+            URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath)
+        }
+        let timeout = customTimeout ?? defaultTimeout
+
+        if command.directExecution {
+            let env = ProcessRunner.loginEnvironment()
+            if let plan = Self.directExecPlan(for: command.command, environment: env) {
+                return ProcessRunner.run(
+                    executableURL: plan.executableURL,
+                    arguments: plan.arguments,
+                    workingDirectory: workingDirectory,
+                    environment: env,
+                    timeout: timeout
+                ) { result in
+                    self.finish(command: command, mode: mode, result: result, completion: completion)
+                }
+            }
+            return ProcessRunner.run(
+                executableURL: URL(fileURLWithPath: "/bin/zsh"),
+                arguments: ["-f", "-c", command.command],
+                workingDirectory: workingDirectory,
+                environment: env,
+                timeout: timeout
+            ) { result in
+                self.finish(command: command, mode: mode, result: result, completion: completion)
+            }
+        }
+
+        return ProcessRunner.run(
             executableURL: URL(fileURLWithPath: "/bin/zsh"),
             arguments: Self.launchArguments(for: command),
-            workingDirectory: command.workingDirectory.map {
-                URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath)
-            },
-            timeout: customTimeout ?? defaultTimeout
+            workingDirectory: workingDirectory,
+            timeout: timeout
         ) { result in
             self.finish(command: command, mode: mode, result: result, completion: completion)
         }

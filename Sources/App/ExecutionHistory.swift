@@ -67,6 +67,8 @@ final class ExecutionHistory: ObservableObject {
 
     private let maxRecords = 100
     private let filePath: URL
+    /// 防止历史文件短暂损坏时被后续 addRecord 静默覆写
+    private var isLoaded = false
 
     /// 注入文件路径：shared 走默认路径，测试走临时目录
     init(filePath: URL = AppPaths.historyFile) {
@@ -84,6 +86,7 @@ final class ExecutionHistory: ObservableObject {
 
     func clearHistory() {
         records = []
+        isLoaded = true
         saveHistory()
     }
 
@@ -107,7 +110,10 @@ final class ExecutionHistory: ObservableObject {
     }
 
     private func loadHistory() {
-        guard FileManager.default.fileExists(atPath: filePath.path) else { return }
+        guard FileManager.default.fileExists(atPath: filePath.path) else {
+            isLoaded = true
+            return
+        }
 
         do {
             let data = try Data(contentsOf: filePath)
@@ -118,21 +124,27 @@ final class ExecutionHistory: ObservableObject {
             if records.count > maxRecords {
                 records = Array(records.prefix(maxRecords))
             }
+            isLoaded = true
         } catch {
-            // 加载失败，使用空历史
+            // 加载失败：内存保持空列表展示，拒写盘以免静默覆写原文件
         }
     }
 
+    private static let sharedEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }()
+
     private func saveHistory() {
+        guard isLoaded else { return }
         do {
             try FileManager.default.createDirectory(
                 at: filePath.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(records)
+            let data = try Self.sharedEncoder.encode(records)
             try data.write(to: filePath, options: .atomic)
         } catch {
             // 保存失败

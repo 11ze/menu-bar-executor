@@ -56,17 +56,29 @@ final class CommandsManager: ObservableObject {
     // MARK: - 纯函数（过滤 / 分组排序）
 
     nonisolated static func normalizedGroup(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
+        guard let raw, !raw.isEmpty else { return nil }
+        // 高频快路径：首尾均为非空白 ASCII (0x21...0x7E) 或 CJK 汉字首字节 (0xE4...0xE9，U+4000...U+9FFF 不含任何空白)
+        let utf8 = raw.utf8
+        if let first = utf8.first, let last = utf8.last {
+            let headSafe = (first > 0x20 && first < 0x7F) || (first >= 0xE4 && first <= 0xE9)
+            let tailSafe: Bool
+            if last > 0x20 && last < 0x7F {
+                tailSafe = true
+            } else if utf8.count >= 3 {
+                let leadIdx = utf8.index(utf8.endIndex, offsetBy: -3)
+                let lead = utf8[leadIdx]
+                tailSafe = lead >= 0xE4 && lead <= 0xE9
+            } else {
+                tailSafe = false
+            }
+            if headSafe && tailSafe { return raw }
         }
-        return trimmed
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     nonisolated static func filteredCommands(from commands: [Command], by searchText: String) -> [Command] {
-        guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return commands }
-        return commands.filter {
-            CommandSearchMatcher.matches($0.name, query: searchText)
-        }
+        CommandSearchMatcher.filterCommands(commands, query: searchText)
     }
 
     /// 复制命令副本：新 UUID、紧邻原命令下方、名称按「副本 / 副本 N」自动去重。
@@ -174,17 +186,28 @@ final class CommandsManager: ObservableObject {
     /// 将命令按 group 分组，返回排序后的组名列表（groupOrder 存在时 nil 代表未分组，排在最后）
     nonisolated static func sortedGroupNames(from commands: [Command], groupOrder: [String]?) -> [String?] {
         var seen = Set<String?>()
-        let appearanceOrder = commands.map { normalizedGroup($0.group) }.filter { seen.insert($0).inserted }
+        seen.reserveCapacity(16)
+        var appearanceOrder: [String?] = []
+        for cmd in commands {
+            let g = normalizedGroup(cmd.group)
+            if seen.insert(g).inserted {
+                appearanceOrder.append(g)
+            }
+        }
 
         if let order = groupOrder {
             var seenOrdered = Set<String>()
-            let ordered = order.compactMap { normalizedGroup($0) }.filter { name in
-                seenOrdered.insert(name).inserted
-                    && commands.contains(where: { normalizedGroup($0.group) == name })
+            var ordered: [String?] = []
+            for raw in order {
+                if let name = normalizedGroup(raw),
+                   seen.contains(name),
+                   seenOrdered.insert(name).inserted {
+                    ordered.append(name)
+                }
             }
             let remaining = appearanceOrder.compactMap { $0 }.filter { !seenOrdered.contains($0) }
-            let hasUngrouped = appearanceOrder.contains(nil)
-            return ordered.map { $0 as String? } + remaining.map { $0 as String? } + (hasUngrouped ? [nil] : [])
+            let hasUngrouped = seen.contains(nil)
+            return ordered + remaining.map { $0 as String? } + (hasUngrouped ? [nil] : [])
         }
 
         return appearanceOrder
@@ -218,7 +241,15 @@ final class CommandsManager: ObservableObject {
         in commands: [Command],
         currentGroupOrder: [String]?
     ) -> [String]? {
-        guard let currentGroupOrder, let group = normalizedGroup(command.group) else {
+        groupOrderAfterAssigning(toGroup: command.group, in: commands, currentGroupOrder: currentGroupOrder)
+    }
+
+    nonisolated static func groupOrderAfterAssigning(
+        toGroup rawGroup: String?,
+        in commands: [Command],
+        currentGroupOrder: [String]?
+    ) -> [String]? {
+        guard let currentGroupOrder, let group = normalizedGroup(rawGroup) else {
             return currentGroupOrder
         }
         let existing = managedGroupNames(from: commands, groupOrder: currentGroupOrder)
@@ -348,7 +379,8 @@ final class CommandsManager: ObservableObject {
             copy.group = nil
             return copy
         }
-        let updatedHidden = normalizedHiddenGroups(hiddenGroups).filter { $0 != normalizedTarget }
+        let remainingGroupSet = Set(groups)
+        let updatedHidden = normalizedHiddenGroups(hiddenGroups).filter { remainingGroupSet.contains($0) }
         return (updatedCommands, groups, updatedHidden)
     }
 
@@ -496,12 +528,17 @@ final class CommandsManager: ObservableObject {
     func assignCommand(_ commandID: UUID, toGroup targetGroup: String?) -> Bool {
         guard let updated = Self.assigningCommand(commandID, toGroup: targetGroup, in: commands) else { return false }
         let currentOrder = settingsManager.settings.groupOrder
+        let nextOrder = Self.groupOrderAfterAssigning(
+            toGroup: targetGroup,
+            in: commands,
+            currentGroupOrder: currentOrder
+        )
         let currentHidden = settingsManager.settings.hiddenGroups
-        let nextHidden = Self.prunedHiddenGroups(currentHidden, commands: updated, groupOrder: currentOrder)
-        if nextHidden != currentHidden {
+        let nextHidden = Self.prunedHiddenGroups(currentHidden, commands: updated, groupOrder: nextOrder)
+        if nextOrder != currentOrder || nextHidden != currentHidden {
             return settingsManager.updateCommandsAndGroups(
                 commands: updated,
-                groupOrder: currentOrder,
+                groupOrder: nextOrder,
                 hiddenGroups: nextHidden
             )
         }

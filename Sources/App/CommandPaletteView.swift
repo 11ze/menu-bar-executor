@@ -11,8 +11,7 @@ struct CommandPaletteView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundColor(InterfaceStyle.muted)
                     TextField("搜索命令名称或拼音", text: $coordinator.searchText)
@@ -65,7 +64,8 @@ struct CommandPaletteView: View {
                                                           isSelected: index == coordinator.listModel.selectedIndex,
                                                           searchText: coordinator.searchText,
                                                           showsShortcuts: modifierHints.isCommandDown,
-                                                          autoExecuteState: coordinator.autoExecuteResults[command.id])
+                                                          autoExecuteState: coordinator.autoExecuteResults[command.id],
+                                                          onExecute: { coordinator.execute(command) })
                                             .background(PalettePointerView { coordinator.selectOnHover(index) })
                                             .id(item.id)
                                     }
@@ -97,7 +97,6 @@ struct CommandPaletteView: View {
                 }.font(.system(size: 10.5)).foregroundColor(InterfaceStyle.muted)
                     .padding(.horizontal, 12).frame(height: 36)
                     .background(WindowDragArea()).background(InterfaceStyle.material)
-            }
         }
         .foregroundColor(InterfaceStyle.text)
         .background(InterfaceStyle.surface)
@@ -146,6 +145,7 @@ struct CommandPaletteRow: View {
     let searchText: String
     let showsShortcuts: Bool
     let autoExecuteState: AutoExecuteState?
+    var onExecute: (() -> Void)? = nil
     @State private var showingResult = false
     @State private var copied = false
     @State private var resultButton: NSButton?
@@ -175,7 +175,9 @@ struct CommandPaletteRow: View {
     var body: some View {
         GeometryReader { geometry in
             HStack(spacing: 8) {
-                Button { PaletteCoordinator.shared.execute(command) } label: {
+                Button {
+                    if let onExecute { onExecute() } else { PaletteCoordinator.shared.execute(command) }
+                } label: {
                     HighlightedText(text: command.name, search: searchText,
                                     highlight: isSelected ? InterfaceStyle.selectedRowText : InterfaceStyle.selectedText)
                         .font(.system(size: 13)).foregroundColor(isSelected ? InterfaceStyle.selectedRowText : InterfaceStyle.text)
@@ -205,8 +207,7 @@ struct CommandPaletteRow: View {
                                             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                                     }.frame(maxHeight: 180)
                                     Button(copied ? "已复制" : "复制结果") {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(result.text, forType: .string)
+                                        NSPasteboard.copyString(result.text)
                                         copied = true
                                     }.buttonStyle(InterfaceButtonStyle(height: 30))
                                 }.padding(16).frame(width: 328)

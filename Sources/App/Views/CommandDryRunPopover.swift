@@ -9,6 +9,7 @@ struct CommandDryRunPopover: View {
     @State private var state: AutoExecuteState = .loading
     @State private var copied = false
     @State private var activeHandle: ProcessHandle?
+    @State private var runGeneration = 0
 
     private struct DisplayInfo {
         let label: String
@@ -97,8 +98,7 @@ struct CommandDryRunPopover: View {
                     .buttonStyle(InterfaceButtonStyle(height: 28))
                 } else {
                     Button(copied ? "已复制" : "复制结果") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(info.text, forType: .string)
+                        NSPasteboard.copyString(info.text)
                         copied = true
                     }
                     .buttonStyle(InterfaceButtonStyle(height: 28))
@@ -126,9 +126,11 @@ struct CommandDryRunPopover: View {
 
     private func startRun() {
         cancelActive()
+        let generation = runGeneration
         copied = false
         state = .loading
         activeHandle = CommandExecutor.shared.execute(command: command, mode: .auto) { result in
+            guard generation == runGeneration else { return }
             activeHandle = nil
             switch result {
             case .success(let output):
@@ -143,6 +145,7 @@ struct CommandDryRunPopover: View {
     }
 
     private func cancelActive() {
+        runGeneration += 1
         activeHandle?.cancel()
         activeHandle = nil
     }
