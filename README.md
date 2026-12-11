@@ -45,7 +45,7 @@ cd menu-bar-executor
 
 一条命令做完：定版本号、改 `app/mygo.json` 与 `app/update.go`、跑 `./scripts/check.sh`、重出 `assets/demo.gif`、提交、打 `v<版本>` tag、推送 main 与 tag。
 
-推送触发 `.github/workflows/release.yml`，出 arm64 与 amd64 两个 zip，各自验架构与签名，然后挂到同名 Release。Release 默认是 draft，要去 Releases 页点 Publish 才对用户可见。要对旧 tag 重跑，用 Actions 里的 `Release` 再填 tag。
+推送触发 `.github/workflows/release.yml`，出 arm64 与 amd64 两个 zip，各自验架构与签名，然后建成同名 Release，建好即对外可见。要对旧 tag 重跑，用 Actions 里的 `Release` 再填 tag。
 
 版本号按提交自动判，三条按顺序：有破坏性变更就加主版本（`1.10.2` 到 `2.0.0`），否则有 `feat` 加次版本（到 `1.11.0`），再否则加修订号（到 `1.10.3`）。破坏性变更指标题写成 `type!:` 或 `type(scope)!:`，或正文里有 `BREAKING CHANGE:`。
 

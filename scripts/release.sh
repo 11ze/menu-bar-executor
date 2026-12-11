@@ -10,8 +10,8 @@
 #   ./scripts/release.sh --yes           # 不交互确认
 #
 # 顺序是「先全部做完再推送」：中途任何一步失败都不会留下推出去的半成品。
-# 推送 tag 后 .github/workflows/release.yml 自动出 arm64 与 amd64 两个包并挂到
-# 同名 Release（默认 draft，去 Releases 页点 Publish 才对用户可见）。
+# 推送 tag 后 .github/workflows/release.yml 自动出 arm64 与 amd64 两个包，建成
+# Release 直接对外可见，客户端下一次检查更新就能看到。
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -299,5 +299,5 @@ git push origin "v$version"
 step "完成"
 echo "    版本 v$version 已推送，Release workflow 正在出双架构包："
 echo "    https://github.com/11ze/menu-bar-executor/actions/workflows/release.yml"
-echo "    出完去点 Publish（默认 draft，不点对用户不可见）："
+echo "    出完即对外发布，客户端检查更新就能看到："
 echo "    https://github.com/11ze/menu-bar-executor/releases"

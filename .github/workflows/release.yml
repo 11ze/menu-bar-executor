@@ -1,9 +1,8 @@
 name: Release
 
-# 推一个 v* tag 就出包：构建 arm64 与 amd64 两个 zip，逐个验架构与签名，
-# 然后挂到同名 Release 上。Release 默认建成 draft——包是自动出的，对外发布
-# 这一步仍要人点一下 Publish（draft 对应用内的更新检查不可见）。
-# 想改成推 tag 就直接发布，把下面的 --draft 去掉。
+# 推一个 v* tag 就出包并发布：构建 arm64 与 amd64 两个 zip，逐个验架构与签名，
+# 然后建成同名 Release，直接对外可见。推 tag 即发布，没有回头路，动手前先用
+# ./scripts/release.sh --dry-run 看清计划。
 
 on:
   push:
@@ -83,6 +82,6 @@ jobs:
             echo "Release $TAG 已存在，覆盖资产"
             gh release upload "$TAG" "${zips[@]}" --clobber
           else
-            echo "创建 draft Release $TAG"
-            gh release create "$TAG" "${zips[@]}" --draft --title "$TAG" --generate-notes
+            echo "创建 Release ${TAG}（直接对外可见）"
+            gh release create "$TAG" "${zips[@]}" --title "$TAG" --generate-notes
           fi

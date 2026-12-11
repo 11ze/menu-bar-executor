@@ -8,6 +8,12 @@
 - 构建并安装用 `./scripts/build-and-run.sh`，加 `--panel` 启动后直接打开命令面板。脚本会结束正在运行的实例，未保存的编辑会丢失。
 - 只构建不安装用 `cd app && mygo build -o /tmp/mbe-build`。
 
+## mygo 升级
+
+- `./scripts/bump-mygo.sh` 把 mygo 升到最新的 `v1.0.0-beta.N`（也可指定版本）：`go.mod`、`go.sum` 和文档、脚本、workflow 里的 install 命令一次改齐。只用这个脚本，别手改单处。
+- `.github/workflows/bump-mygo.yml` 每周一自动跑：`./scripts/check.sh` 绿就开 PR 并直接 squash 合并，红了不动 `main`。手动重跑用 workflow_dispatch。
+- 自动合并的门禁只有 `check.sh`，界面与交互的变化它看不见。介意就合并后跑一遍 `./scripts/check-demo.sh`。
+
 ## 演示动图
 
 - 动图是构建产物。改了视觉或交互就重跑 `./scripts/render-demo.sh --gif` 并提交 `assets/demo.gif`，不要手工录屏，也不要另写一套演示界面。
@@ -17,9 +23,9 @@
 
 - 发版跑 `./scripts/release.sh`：先按提交定版本（破坏性变更加主版本，否则有 `feat` 加次版本，再否则加修订号），然后改两处版本号、跑 `./scripts/check.sh`、重出 `assets/demo.gif`、提交、打 tag、推送一次做完。`--no-push` 只到本地，`--dry-run` 只看计划，`--skip-demo` 不重出动图，`--patch` / `--minor` / `--major` 手动覆盖判定。
 - 手动流程只在脚本坏掉时走：改 `app/mygo.json` 的 `version` 和 `app/update.go` 的 `appVersion`（`app/version_test.go` 钉住两处），再打 `v<version>` tag 推送。tag 由 `scripts/check-version.sh` 校对，`--require-tag` 只在 release workflow 用。
-- Release 默认建成 draft，要人工点 Publish 才对用户可见。
+- Release 建好就对外可见：推 tag 即发布，动手前用 `--dry-run` 看计划。
 
 ## 约定
 
-- mygo 版本已锁定，升级单独评估。
+- mygo 是 prerelease，升级走 `./scripts/bump-mygo.sh`（见「mygo 升级」），别手改单处版本号。
 - 脚本里 `$var` 紧邻中文或全角标点要写成 `${var}`，清理型 `trap ... EXIT` 要带 `status=$?` 把退出码传出去。这两条由 `app/tooling_test.go` 盯着。
