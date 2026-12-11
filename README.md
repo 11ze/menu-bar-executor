@@ -28,7 +28,7 @@ cd menu-bar-executor
 ./scripts/build-and-run.sh --panel  # 同上，启动后直接打开命令面板
 ```
 
-构建先输出到 `/tmp/mbe-build`，再替换 `~/Applications/MenuBarExecutor.app`，避免 iCloud 同步目录的扩展属性影响签名。脚本会结束正在运行的实例，未保存的编辑会丢失；旧版本备份在 `/tmp/MenuBarExecutor.app.bak`。
+构建先停掉在跑的实例（`SIGTERM → SIGINT → SIGKILL` 逐级结束，未保存的编辑会丢失），再输出到 `/tmp/mbe-build`、替换 `~/Applications/MenuBarExecutor.app`，避免 iCloud 同步目录的扩展属性影响签名。为省掉打包时间，脚本构建时加了 `-skip-dmg`，不生成 dmg；参数送到应用后脚本即退出；旧版本备份在 `/tmp/MenuBarExecutor.app.bak`，构建失败时会自动把旧版本重新拉起来。
 
 手动构建与测试：
 
