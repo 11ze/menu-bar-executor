@@ -1,7 +1,11 @@
 name: Bump mygo
 
-# 每周一找 mygo 的最新 v1.0.0-beta.N，有新版就改齐所有固定版本号、跑校验、
-# 开 PR 并直接 squash 合并。
+# 每周一找 mygo 的最新 v1.0.0-beta.N，有新版就改掉所有写死版本号的位置、
+# 跑校验、开 PR 并直接 squash 合并。
+#
+# 脚本不碰 .github/workflows/：GITHUB_TOKEN 没有 workflows 作用域，带 workflow
+# 文件改动的 push 会被服务端拒。所以 workflow 里的 mygo 版本一律从 app/go.mod
+# 推导（见 release.yml 的 Install mygo），别在那儿写死数字。
 #
 # 门禁只有 ./scripts/check.sh（与 ci.yml 同一个入口）。它证明的是编译与现有测试：
 # 界面与交互的变化不会被它拦住——演示动图的字节比对刻意不进 CI（ffmpeg 版本一变
@@ -19,7 +23,6 @@ on:
 permissions:
   contents: write
   pull-requests: write
-
 concurrency:
   group: bump-mygo
   cancel-in-progress: false

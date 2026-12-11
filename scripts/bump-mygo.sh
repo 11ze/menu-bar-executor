@@ -40,7 +40,17 @@ echo "mygo ${current} -> ${target}"
 # go.mod 与 go.sum 交给 go get；它同时会补齐新增的间接依赖。
 (cd app && go get "github.com/egoist/mygo@v${target}" >/dev/null)
 
-# 其余位置是文档、脚本、workflow 里的 install 命令，纯文本替换。
+# 先确认 workflow 文件没写死版本号：GITHUB_TOKEN 没有 workflows 作用域，
+# 带这类改动的 push 会被服务端拒。所以它们必须从 app/go.mod 推导版本。
+pinned=$(git grep -lF -e "${current}" -- '.github/workflows/*.yml' '.github/workflows/*.yaml' || true)
+if [ -n "${pinned}" ]; then
+	echo "这些 workflow 写死了 mygo 版本，自动升级推不动它们：" >&2
+	echo "${pinned}" >&2
+	echo "改成从 app/go.mod 推导，参考 release.yml 的 Install mygo。" >&2
+	exit 1
+fi
+
+# 其余位置是文档、脚本里的 install 命令，纯文本替换。
 # 范围与 tooling_test.go 的扫描范围对齐：只碰版本库里这几个文本类型，
 # 不碰 Release/ 里的历史 .app 包。
 # 用 while read + 进程替换：macOS 自带的 bash 3.2 没有 mapfile。
@@ -49,7 +59,7 @@ while IFS= read -r f; do
 	echo "  改 ${f}"
 	perl -pi -e "s/\Q${current}\E/${target}/g" "${f}"
 	count=$((count + 1))
-done < <(git grep -lF -e "${current}" -- '*.md' '*.sh' '*.yml' '*.yaml' '*.json' go.mod || true)
+done < <(git grep -lF -e "${current}" -- '*.md' '*.sh' '*.json' 'go.mod' ':!.github/workflows' || true)
 if [ "${count}" -eq 0 ]; then
 	echo "没找到要改的版本号，扫描规则大概失效了" >&2
 	exit 1

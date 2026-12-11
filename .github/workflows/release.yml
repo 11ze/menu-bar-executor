@@ -46,9 +46,13 @@ jobs:
           go-version-file: app/go.mod
           cache-dependency-path: app/go.sum
 
+      # mygo 的版本只从 app/go.mod 推导，这里不写死数字。
+      # 原因：GITHUB_TOKEN 没有 workflows 作用域，定时升级的机器人无法推送
+      # 对 .github/workflows/ 下文件的改动；写死在这里会让自动升级的 push 被拒。
       - name: Install mygo
         run: |
-          go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.10
+          version=$(sed -n 's/.*egoist\/mygo v\([^ ]*\).*/\1/p' app/go.mod | head -1)
+          go install "github.com/egoist/mygo/cmd/mygo@v${version}"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Version matches tag
