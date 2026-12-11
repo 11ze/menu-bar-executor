@@ -1,0 +1,82 @@
+name: Bump mygo
+
+# 每周一找 mygo 的最新 v1.0.0-beta.N，有新版就改齐所有固定版本号、跑校验、
+# 开 PR 并直接 squash 合并。
+#
+# 门禁只有 ./scripts/check.sh（与 ci.yml 同一个入口）。它证明的是编译与现有测试：
+# 界面与交互的变化不会被它拦住——演示动图的字节比对刻意不进 CI（ffmpeg 版本一变
+# 就假红，见 scripts/check-demo.sh 的说明），所以自动合并意味着接受这一块风险。
+# check.sh 红了就让 job 失败、不动 main：定时任务的失败会邮件通知 owner。
+#
+# 手动重跑用 workflow_dispatch。本地只想改版本号时直接跑 ./scripts/bump-mygo.sh。
+
+on:
+  schedule:
+    # 每周一 03:00 UTC。GitHub 的 cron 常延迟几分钟到几十分钟，这里不需要准点。
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: bump-mygo
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump mygo
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+
+      - name: Bump
+        id: bump
+        run: |
+          set -euo pipefail
+          ./scripts/bump-mygo.sh
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "version=$(sed -n 's/.*egoist\/mygo v\([^ ]*\).*/\1/p' app/go.mod | head -1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check
+        if: steps.bump.outputs.changed == 'true'
+        run: ./scripts/check.sh
+
+      - name: Merge
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          set -euo pipefail
+          branch="bump/mygo-${VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "${branch}"
+          git commit -am "chore(deps): 升 mygo 到 v${VERSION}"
+          git push -u origin "${branch}"
+          # body 走文件，别塞进命令行参数：里面有反引号。
+          cat > "$RUNNER_TEMP/pr-body.md" <<'BODY'
+          由 `.github/workflows/bump-mygo.yml` 定时生成。
+
+          - 版本号已在文档、脚本、workflow 中同步，`TestMygoVersionConsistent` 守住了这一点
+          - `./scripts/check.sh` 已通过（只证明编译与现有测试，界面变化它看不见）
+          BODY
+          gh pr create \
+            --title "chore(deps): 升 mygo 到 v${VERSION}" \
+            --body-file "$RUNNER_TEMP/pr-body.md" \
+            --base main
+          # main 没有分支保护，allow_auto_merge 也没开：直接 squash 合并，
+          # PR 只作为这次升级的记录。合并失败就让 job 红，PR 留给人看。
+          gh pr merge "${branch}" --squash --delete-branch
