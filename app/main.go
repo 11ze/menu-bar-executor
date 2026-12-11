@@ -243,11 +243,17 @@ func (a *app) rebuild() {
 	m := palette.Derive(a.settings.Commands, match, a.settings.GroupOrder, visibility, 0)
 	a.model.Set(m)
 	a.fitPanelHeight(m.Items)
-	if cmd := m.SelectedCommand(); cmd != nil {
-		a.sel.Set(itemKey(palette.Item{Command: cmd}))
-	} else {
-		a.sel.Set("")
+	a.sel.Set(selectedKey(m))
+}
+
+// selectedKey 是列表当前选中行的身份键。键必须取自模型里的那一项：它带着
+// 展示编号（⌘1–⌘9），而 itemKey 把这个编号编进键里，用裸 Item 造出来的键
+// 永远对不上行 key，界面上就不会有任何一行显示为选中。
+func selectedKey(m palette.Model) string {
+	if m.SelectedIndex < 0 || m.SelectedIndex >= len(m.Items) {
+		return ""
 	}
+	return itemKey(m.Items[m.SelectedIndex])
 }
 
 // fitPanelHeight 对齐旧版 fitContent：64 固定高度（头部 48 + 底部留白 14 + 边框 2）
@@ -486,18 +492,27 @@ func (a *app) row(it palette.Item, r ui.ListRow) {
 			a.nameRuns(cmd.Name, r.Selected())
 		})
 		ui.Row().Style(s.Of(s.Align(s.Center))).Children(func() {
-			if st := a.auto.Get()[cmd.ID]; st.Loading || st.Text != "" {
+			// 状态是命令开始执行之后才有的：行早就挂好了，所以这里必须用
+			// 响应式的 ui.Show 自己挂上/收起，不能在建行的这一刻做 if 判定，
+			// 否则面板不重建就永远看不到状态。每次读状态都重新取，行才能从
+			// “执行中”走到结果文本。
+			stateOf := func() autoState { return a.auto.Get()[cmd.ID] }
+			ui.Show(func() bool {
+				st := stateOf()
+				return st.Loading || st.Text != ""
+			}, func() {
 				ui.Row().Style(statusRow).Children(func() {
 					ui.Text("●").Style(s.Dynamic(func() s.Attr {
 						if r.Selected() {
 							return statusDotSelected
 						}
-						if st.Failed {
+						if stateOf().Failed {
 							return statusDotFailed
 						}
 						return statusDot
 					}))
 					ui.Text(func() string {
+						st := stateOf()
 						if st.Loading {
 							return "执行中…"
 						}
@@ -506,17 +521,17 @@ func (a *app) row(it palette.Item, r ui.ListRow) {
 						if r.Selected() {
 							return statusSelected
 						}
-						if st.Failed {
+						if stateOf().Failed {
 							return statusFailed
 						}
 						return status
 					})).OnClick(func() {
-						if st.Full != "" {
+						if st := stateOf(); st.Full != "" {
 							_ = mygo.Clipboard.Write(transfer.TextData(st.Full))
 						}
 					})
 				})
-			}
+			})
 		})
 		if ui.Current().Modifiers()&ui.Cmd != 0 {
 			ui.Text(fmt.Sprintf("⌘%d", it.DisplayIndex)).Style(s.Dynamic(func() s.Attr {
@@ -542,9 +557,7 @@ func (a *app) move(by int) {
 		return
 	}
 	a.model.Set(next)
-	if cmd := next.SelectedCommand(); cmd != nil {
-		a.sel.Set(itemKey(palette.Item{Command: cmd}))
-	}
+	a.sel.Set(selectedKey(next))
 	if idx := next.SelectedIndex; idx >= 0 {
 		a.list.ScrollTo(idx, 0)
 	}

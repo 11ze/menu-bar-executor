@@ -2,7 +2,7 @@
 
 把常用 Shell 命令放进 macOS 菜单栏。按快捷键打开面板，输入名称，回车执行。
 
-[下载](https://github.com/11ze/menu-bar-executor/releases/latest) · [交互原型](https://11ze.github.io/menu-bar-executor/)
+[下载](https://github.com/11ze/menu-bar-executor/releases/latest)
 
 - 按名称搜索命令，支持键盘导航与 `⌘1` 至 `⌘9` 执行。
 - 打开面板时自动执行指定命令，行内查看与复制结果。
@@ -10,6 +10,19 @@
 - 原生深浅色界面，可调整并保存面板尺寸。
 
 macOS 14.0+ · Go + mygo
+
+## 演示
+
+![面板演示](assets/demo.gif)
+
+动图是构建产物：`app/demo_test.go` 用面板自己的视图（`a.view()`）逐帧驱动搜索、选中与自动执行，由 mygo 的 `render` 插件出 mp4，再用 ffmpeg 转成 `assets/demo.gif`。没有第二套演示界面，也没有手工录屏。
+
+```bash
+./scripts/render-demo.sh         # → /tmp/mbe-demo/menubar-executor-demo.mp4（1280×712，30fps，19.6 秒）
+./scripts/render-demo.sh --gif   # 再转成 assets/demo.gif（1280×712，25fps，约 0.7 MB）
+```
+
+改了界面就重跑 `--gif`，提交更新后的 `assets/demo.gif`，动图跟着源码走。`MBE_DEMO_OUT` 换 mp4 输出位置，`MBE_DEMO_GIF` 换 GIF 输出位置。mp4 是中间产物，不入库。
 
 ## 安装
 
@@ -40,8 +53,7 @@ open /tmp/mbe-build/darwin-arm64/MenuBarExecutor.app
 go vet ./...
 go test ./...
 ```
-
-交互演示页在 [`site/`](site/index.html)，由 `.github/workflows/pages.yml` 自动部署至 GitHub Pages。
+构建产物在 `/tmp/mbe-build`，演示动图的重出方式见上一节。
 
 ## 发布
 

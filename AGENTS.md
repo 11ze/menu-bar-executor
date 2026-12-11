@@ -11,7 +11,8 @@ macOS 菜单栏命令执行器（Go 1.27.3 + [mygo](https://github.com/egoist/my
 - 只构建不安装：`cd app && mygo build -o /tmp/mbe-build`，产物在 `/tmp/mbe-build/darwin-arm64/MenuBarExecutor.app`。
 - 校验：`cd app && go vet ./... && go test ./...`，格式检查 `gofmt -l .`。
 
-## 界面原型
+## 演示动图
 
-- `site/index.html` 是唯一界面原型源；修改视觉或交互时与 Go 实现双向同步，必要时优先稳定原生控件并更新原型。
-- `site/` 由 `.github/workflows/pages.yml` 部署至 GitHub Pages。
+- `app/demo_test.go` 用真实面板视图（`a.view()`）按剧本逐帧渲染演示，由 `./scripts/render-demo.sh` 出 mp4（`/tmp/mbe-demo/`，不入库），`--gif` 再转成 `assets/demo.gif` 写进仓库，README 引用它。
+- 动图是构建产物：改了视觉或交互就重跑 `--gif` 并提交 `assets/demo.gif`，不要手工录屏，也不要另写一套演示界面。
+- GIF 的帧率取 25（帧延迟 4cs 整数），并用 `-t $(ffprobe 容器时长)` 裁一刀：mp4 是 VFR 去重，帧时长之和比容器时长长，不裁会慢约 10%。
