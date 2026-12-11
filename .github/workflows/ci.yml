@@ -30,9 +30,8 @@ jobs:
         with:
           go-version-file: app/go.mod
           cache-dependency-path: app/go.sum
-      - name: Format
-        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-      - name: Vet
-        run: go vet ./...
-      - name: Test
-        run: MBE_CONFIG_DIR="$RUNNER_TEMP/mbe-ci" go test ./... -count=1
+      # 本地与 CI 只跑这一条命令，格式、vet、测试都在 scripts/check.sh 里。
+      # 手写第二套步骤会和文档、本地命令漂移。
+      - name: Check
+        working-directory: .
+        run: ./scripts/check.sh

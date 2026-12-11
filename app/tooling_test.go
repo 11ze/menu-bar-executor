@@ -1,0 +1,222 @@
+package main
+
+// 工具链与文档的一致性检查。把「文档里写死的版本号 / 路径 / 链接」变成测试。
+//
+// 这三类信息以前散在 AGENTS.md、README.md、app/README.md 里各写一遍，改一处忘一处
+// 就会给出错指令，升级 mygo 时最容易踩。现在文档只留指针，数字由这里的测试盯着。
+
+import (
+	"encoding/binary"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// repoRoot 是仓库根。测试的工作目录是 app/。
+const repoRoot = ".."
+
+// skipDirs 是不参与扫描的目录：版本库、构建产物、依赖。
+var skipDirs = map[string]bool{
+	".git":         true,
+	".artideck":    true,
+	"dist":         true,
+	"node_modules": true,
+	"Release":      true, // 里面是打好包的历史 .app
+}
+
+// repoFiles 返回相对仓库根的文本文件名（.md/.sh/.yml/.yaml/.json/go.mod）。
+func repoFiles(t *testing.T) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if skipDirs[d.Name()] || strings.HasSuffix(d.Name(), ".app") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".md", ".sh", ".yml", ".yaml", ".json":
+		case "":
+			if filepath.Base(path) != "go.mod" {
+				return nil
+			}
+		default:
+			return nil
+		}
+		rel, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			return relErr
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("扫描仓库失败：%v", err)
+	}
+	if len(files) == 0 {
+		t.Fatal("一个文件都没扫到，检查的路径是不是错了")
+	}
+	return files
+}
+
+// readRepo 读仓库内文件（path 相对仓库根）。
+func readRepo(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot, path))
+	if err != nil {
+		t.Fatalf("读 %s 失败：%v", path, err)
+	}
+	return string(raw)
+}
+
+// goModRequire 取 go.mod 里某个模块的版本。
+func goModRequire(t *testing.T, mod string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(mod) + `\s+(v\S+)`)
+	m := re.FindStringSubmatch(readRepo(t, "app/go.mod"))
+	if m == nil {
+		t.Fatalf("go.mod 里没有 %s", mod)
+	}
+	return strings.TrimPrefix(m[1], "v")
+}
+
+// TestMygoVersionConsistent 保证所有出现 mygo 版本号的地方都与 go.mod 一致。
+// 升级 mygo 只改 go.mod 不够，脚本、workflow、文档里的 install 命令都得跟。
+func TestMygoVersionConsistent(t *testing.T) {
+	want := goModRequire(t, "github.com/egoist/mygo")
+	patterns := []*regexp.Regexp{
+		// 版本号只吃 [0-9A-Za-z.+-]，否则会把紧跟的中文也吞进匹配。
+		regexp.MustCompile(`mygo/cmd/mygo@v?([0-9][0-9A-Za-z.+-]*)`),
+		regexp.MustCompile(`egoist/mygo\s+v?([0-9][0-9A-Za-z.+-]*)`),
+	}
+	checked := 0
+	for _, path := range repoFiles(t) {
+		text := readRepo(t, path)
+		for _, re := range patterns {
+			for _, m := range re.FindAllStringSubmatch(text, -1) {
+				checked++
+				got := strings.TrimSuffix(strings.TrimPrefix(m[1], "v"), ".")
+				if got != want {
+					t.Errorf("%s 写的是 mygo %s，go.mod 里是 %s", path, got, want)
+				}
+			}
+		}
+	}
+	if checked < 3 {
+		t.Fatalf("只找到 %d 处 mygo 版本号，扫描规则大概失效了", checked)
+	}
+}
+
+// TestGoVersionConsistent 保证文档里的 Go 版本与 go.mod 的 go 指令一致。
+func TestGoVersionConsistent(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^go\s+(\d+\.\d+(?:\.\d+)?)$`).FindStringSubmatch(readRepo(t, "app/go.mod"))
+	if m == nil {
+		t.Fatal("go.mod 里没有 go 指令")
+	}
+	want := m[1]
+	re := regexp.MustCompile(`Go\s+(\d+\.\d+\.\d+)`)
+	checked := 0
+	for _, path := range repoFiles(t) {
+		if filepath.Ext(path) != ".md" {
+			continue
+		}
+		for _, hit := range re.FindAllStringSubmatch(readRepo(t, path), -1) {
+			checked++
+			if hit[1] != want {
+				rel, _ := filepath.Rel(repoRoot, path)
+				t.Errorf("%s 写的是 Go %s，go.mod 里是 %s", filepath.ToSlash(rel), hit[1], want)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Log("文档里没有写具体 Go 版本（推荐这样，数字只在 go.mod 里）")
+	}
+}
+
+// pngSize 读 PNG 的宽高（只看 IHDR，不引第三方包）。
+func pngSize(t *testing.T, path string) (int, int) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读 %s 失败：%v", path, err)
+	}
+	if len(raw) < 24 || string(raw[1:4]) != "PNG" {
+		t.Fatalf("%s 不是 PNG", path)
+	}
+	return int(binary.BigEndian.Uint32(raw[16:20])), int(binary.BigEndian.Uint32(raw[20:24]))
+}
+
+// TestIconMasterMatchesBundle 保证 app/resources/icon.png 与 assets/icons/AppIcon.png
+// 是同一张 1024×1024 的图。构建用的是前者，后者是留档母版，换图标要一起换。
+func TestIconMasterMatchesBundle(t *testing.T) {
+	bundle := filepath.Join(repoRoot, "app", "resources", "icon.png")
+	master := filepath.Join(repoRoot, "assets", "icons", "AppIcon.png")
+
+	gotW, gotH := pngSize(t, bundle)
+	if gotW != 1024 || gotH != 1024 {
+		t.Errorf("app/resources/icon.png 是 %d×%d，mygo 要 1024×1024", gotW, gotH)
+	}
+	if w, h := pngSize(t, master); w != gotW || h != gotH {
+		t.Errorf("assets/icons/AppIcon.png 是 %d×%d，与构建用的 %d×%d 不一致", w, h, gotW, gotH)
+	}
+	a, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(a) != string(b) {
+		t.Error("assets/icons/AppIcon.png 与 app/resources/icon.png 内容不同；换图标时两张一起换")
+	}
+}
+
+// TestMarkdownLinksResolve 保证文档里的相对链接与图片都指向真实存在的文件。
+func TestMarkdownLinksResolve(t *testing.T) {
+	linkRe := regexp.MustCompile(`\[[^\]]*\]\(([^)\s]+)\)`)
+	for _, path := range repoFiles(t) {
+		if filepath.Ext(path) != ".md" {
+			continue
+		}
+		dir := filepath.Join(repoRoot, filepath.Dir(path))
+		for _, m := range linkRe.FindAllStringSubmatch(readRepo(t, path), -1) {
+			target := m[1]
+			if strings.HasPrefix(target, "http") || strings.HasPrefix(target, "mailto:") ||
+				strings.HasPrefix(target, "#") || strings.HasPrefix(target, "/") {
+				continue
+			}
+			if i := strings.IndexAny(target, "#?"); i >= 0 {
+				target = target[:i]
+			}
+			if target == "" {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, target)); err != nil {
+				t.Errorf("%s 里的链接 %q 指向不存在的文件", filepath.ToSlash(path), m[1])
+			}
+		}
+	}
+}
+
+// TestCheckScriptIsSingleEntry 保证文档只指向一个校验入口，且 CI 跑的是同一个脚本。
+// 文档写 gofmt/vet/test 三步就会和 CI 漂移。
+func TestCheckScriptIsSingleEntry(t *testing.T) {
+	if _, err := os.Stat(filepath.Join(repoRoot, "scripts", "check.sh")); err != nil {
+		t.Fatalf("scripts/check.sh 不存在：%v", err)
+	}
+	ci := readRepo(t, filepath.Join(".github", "workflows", "ci.yml"))
+	if !strings.Contains(ci, "scripts/check.sh") {
+		t.Error("ci.yml 没有调用 scripts/check.sh，本地与 CI 会漂移")
+	}
+	if strings.Contains(ci, "go vet ./...") || strings.Contains(ci, "go test ./...") {
+		t.Error("ci.yml 里又手写了一遍 vet/test，改成只调 scripts/check.sh")
+	}
+}
