@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -94,6 +95,8 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	// 自更新交给 updater 插件：检查、下载、替换、重启都在它里面。
+	mygo.Use(updater.Plugin)
 	a := &app{
 		query:   ui.NewSignal(""),
 		model:   ui.NewSignalFunc(palette.Model{}, modelEqual),
@@ -134,17 +137,10 @@ func main() {
 	mygo.App.OnQuitCanceled(func() { a.quitting.Store(false) })
 	mygo.App.OnNotificationClick(func(id string) {
 		log.Printf("通知点击: %s", id)
-		kind, target, ok := notificationTarget(id)
-		if !ok {
-			return
+		// 只有执行通知带历史记录 ID；其余通知点了不理。
+		if recordID, ok := historyIDFromNotification(id); ok {
+			a.openHistoryRecord(recordID)
 		}
-		if kind == "update" {
-			if target != "" {
-				_ = mygo.Shell.OpenExternal(target)
-			}
-			return
-		}
-		a.openHistoryRecord(target)
 	})
 	mygo.App.WhenReady(a.ready)
 	if err := mygo.App.Run(); err != nil {
@@ -207,7 +203,10 @@ func (a *app) ready() {
 	a.setUpTray()
 	a.registerShortcut()
 	go a.watchSettings()
-	a.autoCheckUpdates()
+	a.migrateUpdatePreferences()
+	// 菜单栏应用没有窗口：得自己告诉 updater 这次启动是好的，
+	// 否则它会把刚装上的新版当成崩溃回滚。有窗口的应用靠首帧确认。
+	mygo.Updater.ConfirmStart()
 	if firstRun {
 		// 首次启动：没有配置文件时直接打开设置，替代旧版引导页。
 		a.openSettings()
@@ -644,16 +643,14 @@ func (a *app) notify(cmd *config.Command, o runner.Outcome, recordID string) {
 	mygo.NewNotification(opts).Show()
 }
 
-// notificationTarget 拆通知 ID：更新通知带下载页 URL，执行通知带历史记录 ID。
+// historyIDFromNotification 取执行通知里的历史记录 ID。
 // 点执行通知必须拿到那个 ID，只按前缀打开历史分区会停在空白详情上。
-func notificationTarget(id string) (kind, target string, ok bool) {
-	switch {
-	case strings.HasPrefix(id, "update:"):
-		return "update", strings.TrimPrefix(id, "update:"), true
-	case strings.HasPrefix(id, "history:"):
-		return "history", strings.TrimPrefix(id, "history:"), true
+func historyIDFromNotification(id string) (string, bool) {
+	recordID, ok := strings.CutPrefix(id, "history:")
+	if !ok {
+		return "", false
 	}
-	return "", "", false
+	return recordID, true
 }
 
 // runAutoCommands 在面板打开后的下一轮 runloop 执行 autoExecute 命令（旧版行为）。
@@ -987,18 +984,10 @@ func (a *app) trayMenu() *mygo.Menu {
 		{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: click(a.openSettings)},
 		{Label: "执行历史", Accelerator: "CmdOrCtrl+H", Click: click(a.openHistory)},
 		mygo.Separator(),
-		{Label: "检查更新", Click: click(a.checkForUpdatesFromMenu)},
+		{Label: "检查更新…", Click: click(checkForUpdates)},
 		mygo.Separator(),
 		{Label: "退出", Accelerator: "CmdOrCtrl+Q", Click: click(func() { mygo.App.Quit() })},
 	})
-}
-
-// checkForUpdatesFromMenu 打开设置窗口并触发检查，复用同一套提示。
-func (a *app) checkForUpdatesFromMenu() {
-	a.openSettings()
-	if a.settingsUI != nil {
-		a.settingsUI.checkUpdates()
-	}
 }
 
 // 系统登录项 API 同样抽成包级变量，便于测试替换。

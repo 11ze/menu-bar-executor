@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一条命令发版：改版本号、跑校验、重出演示动图、提交、打 tag、推送。
+# 一条命令发版：改版本号、补更新说明、跑校验、重出演示动图、提交、打 tag、推送。
 #
 #   ./scripts/release.sh                 # 自动定版本：有 breaking 加 X，有 feat 加 Y，否则加 Z
 #   ./scripts/release.sh 1.11.0          # 指定版本（可带 v 前缀）
@@ -55,12 +55,37 @@ step() {
 	printf '\n==> %s\n' "$1"
 }
 
-# 读当前版本，两个来源必须一致（app/version_test.go 也钉住这一点）。
+# 版本号只有 app/mygo.json 一处，tag 由 check-version.sh 对齐。
 json_version() {
 	sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' app/mygo.json | head -1
 }
-go_version() {
-	sed -n 's/^[[:space:]]*appVersion[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/update.go | head -1
+
+# 补 CHANGELOG.md 里当前版本的段，按上个 tag 以来的提交写：这段就是用户
+# 在更新窗口里看到的内容。
+changelog_section() {
+	local file=CHANGELOG.md line tmp entries base range
+	if grep -Eq "^## ${version//./\\.}([ (（]|$)" "$file"; then
+		echo "    已有 $version 段，保留手写内容"
+		return
+	fi
+	[ "$(sed -n 1p "$file")" = "# 更新日志" ] || die "$file 第一行必须是「# 更新日志」。"
+	base=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)
+	if [ -n "$base" ]; then range="$base..HEAD"; else range="HEAD"; fi
+	entries=$(git log --no-merges --reverse --pretty=format:'- %s' "$range" |
+		grep -Ev '^- chore: 发布 v' || true)
+	[ -n "$entries" ] || die "自 ${base:-首个提交} 起没有可写进更新说明的提交。"
+	line=$(grep -n '^## ' "$file" | head -1 | cut -d: -f1)
+	[ -n "$line" ] || line=$(($(wc -l <"$file") + 1))
+	tmp=$(mktemp)
+	{
+		head -n $((line - 1)) "$file"
+		printf '## %s (%s)\n\n' "$version" "$(date +%F)"
+		printf '%s\n\n' "$entries"
+		tail -n +"$line" "$file"
+	} >"$tmp"
+	mv "$tmp" "$file"
+	echo "    新写 $version 段（自 ${base:-首个提交}）："
+	printf '%s\n' "$entries" | sed 's/^/      /'
 }
 
 # 逐段比较 a < b：成立返回 0。
@@ -121,9 +146,7 @@ if [ "$ahead" -gt 0 ]; then
 fi
 
 cur_json=$(json_version)
-cur_go=$(go_version)
 [ -n "$cur_json" ] || die "读不到 app/mygo.json 的 version。"
-[ "$cur_json" = "$cur_go" ] || die "版本号已经漂移：mygo.json 是 ${cur_json}，update.go 是 ${cur_go}。先对齐再发版。"
 echo "    当前版本 $cur_json"
 
 if [ -z "$version" ]; then
@@ -189,10 +212,11 @@ fi
 echo "    发版：$cur_json → $version"
 if [ "$dry_run" = 1 ]; then
 	step "dry-run：只打印计划，不动文件"
-	echo "    改 app/mygo.json 与 app/update.go 的版本号为 $version"
+	echo "    改 app/mygo.json 的版本号为 $version"
+	echo "    按上个 tag 以来的提交补 CHANGELOG.md 的 $version 段"
 	echo "    ./scripts/check.sh"
 	if [ "$demo" = 1 ]; then echo "    ./scripts/render-demo.sh --gif"; fi
-	echo "    git add app/mygo.json app/update.go [assets/demo.gif]"
+	echo "    git add app/mygo.json CHANGELOG.md [assets/demo.gif]"
 	echo "    git commit -m 'chore: 发布 v$version'"
 	echo "    git tag -a v$version -m v$version"
 	echo "    ./scripts/check-version.sh --require-tag"
@@ -204,17 +228,17 @@ if [ "$dry_run" = 1 ]; then
 	exit 0
 fi
 
-# ---- 改版本号 ----
+# ---- 改版本号与更新说明 ----
 
 step "改版本号为 $version"
 sed -i '' -E "s/(\"version\": *\")[^\"]*(\")/\1$version\2/" app/mygo.json
-sed -i '' -E "s/(^[[:space:]]*appVersion[[:space:]]*=[[:space:]]*\")[^\"]*(\")/\1$version\2/" app/update.go
 
 got_json=$(json_version)
-got_go=$(go_version)
 [ "$got_json" = "$version" ] || die "app/mygo.json 没改成 ${version}（读到 ${got_json}）。"
-[ "$got_go" = "$version" ] || die "app/update.go 没改成 ${version}（读到 ${got_go}）。"
-echo "    mygo.json 与 update.go 都是 $version"
+echo "    mygo.json 是 $version"
+
+step "补 CHANGELOG.md 的 $version 段"
+changelog_section
 
 # ---- 校验与演示 ----
 
@@ -247,7 +271,7 @@ fi
 # ---- 提交与 tag ----
 
 step "提交"
-git add app/mygo.json app/update.go
+git add app/mygo.json CHANGELOG.md
 if [ "$demo_changed" = 1 ]; then
 	git add assets/demo.gif
 fi
@@ -265,7 +289,7 @@ if [ "$assume_yes" = 0 ]; then
 	case "$answer" in
 	y | Y | yes) ;;
 	*)
-		git checkout -- app/mygo.json app/update.go assets/demo.gif 2>/dev/null || true
+		git checkout -- app/mygo.json CHANGELOG.md assets/demo.gif 2>/dev/null || true
 		die "已取消，改动已还原。"
 		;;
 	esac
@@ -274,7 +298,8 @@ fi
 git commit --quiet -F - <<EOF
 chore: 发布 v$version
 
-- app/mygo.json 与 app/update.go 的版本号同步改为 $version
+- app/mygo.json 的版本号改为 $version
+- CHANGELOG.md 补上 $version 段
 - $demo_note
 EOF
 echo "    $(git log --oneline -1)"

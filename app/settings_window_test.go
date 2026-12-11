@@ -219,8 +219,8 @@ func TestReorderGroupKeepsUnappliedEdits(t *testing.T) {
 	}
 }
 
-// 设置分区的三个偏好项没有保存按钮：拨完开关必须立刻落盘。
-// 之前只有 commit() 写这三个字段，而 commit() 只从命令分区和检查器触发，
+// 设置分区的偏好项没有保存按钮：拨完开关必须立刻落盘。
+// 之前只有 commit() 写这些字段，而 commit() 只从命令分区和检查器触发，
 // 切开关等于什么都没发生（系统登录项也不会注册）。
 func TestPrefsPersistImmediately(t *testing.T) {
 	a := newTestApp(t)
@@ -229,13 +229,11 @@ func TestPrefsPersistImmediately(t *testing.T) {
 		a:             a,
 		status:        ui.NewSignal(""),
 		launchAtLogin: ui.NewSignal(false),
-		autoCheck:     ui.NewSignal(false),
 		inputSource:   ui.NewSignal("不切换"),
 		inputIDs:      map[string]string{"不切换": "", "ABC": "com.apple.keylayout.ABC"},
 	}
 	// 用户在设置分区拨开关、选中输入法。
 	su.launchAtLogin.Set(true)
-	su.autoCheck.Set(true)
 	su.inputSource.Set("ABC")
 	su.prefsChanged()
 
@@ -246,15 +244,15 @@ func TestPrefsPersistImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSettings: %v", err)
 	}
-	if !saved.LaunchAtLogin || !saved.AutoCheckUpdates {
-		t.Errorf("开关必须落盘: launchAtLogin=%v autoCheck=%v", saved.LaunchAtLogin, saved.AutoCheckUpdates)
+	if !saved.LaunchAtLogin {
+		t.Errorf("开关必须落盘: launchAtLogin=%v", saved.LaunchAtLogin)
 	}
 	if saved.DefaultInputSource == nil || *saved.DefaultInputSource != "com.apple.keylayout.ABC" {
 		t.Errorf("输入法必须落盘: %v", saved.DefaultInputSource)
 	}
 }
 
-// 偏好项落盘只写这三个字段：检查器里没保存的编辑不能被顺带提交，
+// 偏好项落盘只写这几项：检查器里没保存的编辑不能被顺带提交，
 // 也不能把「未保存」标记抹掉。
 func TestPrefsChangedKeepsUnsavedCardEdits(t *testing.T) {
 	a := newTestApp(t)
@@ -267,8 +265,7 @@ func TestPrefsChangedKeepsUnsavedCardEdits(t *testing.T) {
 		status:        ui.NewSignal(""),
 		cards:         []*commandCard{card},
 		pending:       true,
-		launchAtLogin: ui.NewSignal(false),
-		autoCheck:     ui.NewSignal(true),
+		launchAtLogin: ui.NewSignal(true),
 		inputSource:   ui.NewSignal("不切换"),
 		inputIDs:      map[string]string{"不切换": ""},
 	}
@@ -281,10 +278,51 @@ func TestPrefsChangedKeepsUnsavedCardEdits(t *testing.T) {
 	if len(saved.Commands) != 1 || saved.Commands[0].Name != "one" {
 		t.Errorf("不该提交检查器里未保存的编辑: %+v", saved.Commands)
 	}
-	if !saved.AutoCheckUpdates {
-		t.Error("自动检查更新应落盘")
+	if !saved.LaunchAtLogin {
+		t.Error("登录时启动应落盘")
 	}
 	if !su.pending {
 		t.Error("落盘偏好不该清掉检查器的未保存标记")
+	}
+}
+
+// 更新的两个开关归 updater 插件，不写 settings.json：点一下就得交给插件。
+func TestSetAutoCheckPrefWritesOnlyChecks(t *testing.T) {
+	a := newTestApp(t)
+	calls := stubUpdatePrefs(t, true, false)
+	su := &settingsUI{
+		a:            a,
+		status:       ui.NewSignal(""),
+		autoCheck:    ui.NewSignal(false),
+		autoDownload: ui.NewSignal(false),
+	}
+	su.setAutoCheckPref()
+
+	if len(calls.checks) != 1 || calls.checks[0] {
+		t.Errorf("自动检查更新应交给插件，实际调用: %v", calls.checks)
+	}
+	// 这一项可能只是界面上的旧值：别顺手把用户在更新窗口里改的自动下载盖回去。
+	if len(calls.downloads) != 0 {
+		t.Errorf("拨自动检查不该碰自动下载，实际调用: %v", calls.downloads)
+	}
+}
+
+// 对称的另一半：拨自动下载不能反过来覆盖自动检查。
+func TestSetAutoDownloadPrefWritesOnlyDownloads(t *testing.T) {
+	a := newTestApp(t)
+	calls := stubUpdatePrefs(t, true, false)
+	su := &settingsUI{
+		a:            a,
+		status:       ui.NewSignal(""),
+		autoCheck:    ui.NewSignal(false),
+		autoDownload: ui.NewSignal(true),
+	}
+	su.setAutoDownloadPref()
+
+	if len(calls.downloads) != 1 || !calls.downloads[0] {
+		t.Errorf("自动下载更新应交给插件，实际调用: %v", calls.downloads)
+	}
+	if len(calls.checks) != 0 {
+		t.Errorf("拨自动下载不该碰自动检查，实际调用: %v", calls.checks)
 	}
 }

@@ -13,6 +13,7 @@
 - 搜名字，上下键选，`⌘1` 到 `⌘9` 直接执行前九项。
 - 面板打开时可自动跑一条指定命令，结果在行内查看和复制。
 - 命令分组、工作目录、执行历史。
+- 应用内检查更新：下载、验签、重启安装，自动检查可关。
 - 配置导入导出 JSON。
 - 跟随系统深浅色，面板尺寸拖动后记住。
 
@@ -20,8 +21,8 @@
 
 需要 macOS 14.0 或更新。
 
-1. 从 [Releases](https://github.com/11ze/menu-bar-executor/releases/latest) 下载对应芯片的包：Apple Silicon 选 `arm64`，Intel 选 `amd64`。
-2. 解压，把 `MenuBarExecutor.app` 拖进「应用程序」。
+1. 从 [Releases](https://github.com/11ze/menu-bar-executor/releases/latest) 下载对应芯片的 dmg：Apple Silicon 选 `arm64`，Intel 选 `amd64`。
+2. 打开镜像，把 `MenuBarExecutor.app` 拖进「应用程序」。
 3. 签名是 adhoc，没有公证，首次打开会被系统拦下。到「系统设置 › 隐私与安全性」点「仍要打开」。
 
 装好只在菜单栏显示图标，不进 Dock。
@@ -38,12 +39,12 @@
 | --- | --- |
 | 设置 | `⌘,` |
 | 执行历史 | `⌘H` |
-| 检查更新 | 无 |
+| 检查更新… | 无 |
 | 退出 | `⌘Q` |
 
 这几个键只在菜单打开时有效，呼出面板用你录的那个。
 
-启动 2 秒后查一次更新，24 小时内不重复。有新版发通知，点开下载页，可在设置里关掉。
+后台每 24 小时查一次更新，启动后不久先查。有新版会打开更新窗口，下载验签后重启装好。设置 ›「启动、通知与更新」里能关掉自动检查，也能打开自动下载。
 
 ## 配置与卸载
 
@@ -61,7 +62,7 @@ cd menu-bar-executor
 ./scripts/build-and-run.sh --panel  # 启动后直接打开命令面板
 ```
 
-脚本会结束在跑的实例，未保存的编辑会丢失。只构建不安装，用 `cd app && mygo build -o /tmp/mbe-build`。本机出 zip，用 `./scripts/package.sh`。
+脚本会结束在跑的实例，未保存的编辑会丢失。只构建不安装，用 `cd app && mygo build -o /tmp/mbe-build`。本机出发布包与自更新文件，用 `./scripts/package.sh`，要签名私钥，细节见 `AGENTS.md`。
 
 改动后跑 `./scripts/check.sh`，CI 跑同一条。
 

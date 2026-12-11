@@ -199,7 +199,7 @@ func (su *settingsUI) shortcuts() {
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyO, func() { su.importSettings() })
-	ui.Shortcut(ui.Cmd, ui.KeyU, func() { su.checkUpdates() })
+	ui.Shortcut(ui.Cmd, ui.KeyU, checkForUpdates)
 	ui.Shortcut(ui.Cmd, ui.KeyH, func() { su.goRoute("history") })
 	// 旧版有应用菜单，⌘Q 系统级可用；新版没有菜单栏，命令库窗口有焦点时补上。
 	ui.Shortcut(ui.Cmd, ui.KeyQ, mygo.App.Quit)
@@ -756,7 +756,7 @@ func (su *settingsUI) settingsRoute() {
 		ui.Row().Style(style.Of(style.Direction(style.Horizontal), style.Padding(18, 26, 10, 26), style.Align(style.Center), style.Gap(10))).Children(func() {
 			ui.Text("设置").Style(style.Of(style.FontSize(20), style.FontWeight(600), style.TextColor(colText)))
 			ui.Text("").Style(style.Of(style.Grow(1)))
-			ui.Text(appVersion).Style(style.Of(style.FontSize(9.5), style.TextColor(colMuted)))
+			ui.Text(currentVersion()).Style(style.Of(style.FontSize(9.5), style.TextColor(colMuted)))
 		})
 		ui.ScrollView().Style(style.Of(style.Grow(1), style.Height(0))).Children(func() {
 			ui.Column().Style(style.Of(style.Padding(18, 30), style.Gap(14))).Children(func() {
@@ -792,10 +792,13 @@ func (su *settingsUI) settingsRoute() {
 						})
 					})
 					su.setRow("自动检查更新", "每天一次", func() {
-						ui.Switch(su.autoCheck, "").OnChange(func() { su.prefsChanged() })
+						ui.Switch(su.autoCheck, "").OnChange(func() { su.setAutoCheckPref() })
 					})
-					su.setRow("检查更新", "立即检查", func() {
-						su.plainBtn("检查更新", func() { su.checkUpdates() })
+					su.setRow("自动下载更新", "后台发现新版就装，重启生效", func() {
+						ui.Switch(su.autoDownload, "").OnChange(func() { su.setAutoDownloadPref() })
+					})
+					su.setRow("检查更新", "打开更新窗口", func() {
+						su.plainBtn("检查更新…", checkForUpdates)
 					})
 				})
 				su.setSection("配置文件", func() {

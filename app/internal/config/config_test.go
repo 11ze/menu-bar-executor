@@ -20,7 +20,7 @@ func mustDecode(t *testing.T, raw string) Settings {
 
 func TestDefaultsM01(t *testing.T) {
 	s := mustDecode(t, `{"commands":[]}`)
-	if s.AutoCheckUpdates != true || s.LaunchAtLogin != false || s.HideUngrouped != false ||
+	if s.LaunchAtLogin || s.HideUngrouped || s.UpdatesMigrated || s.LegacyAutoCheckUpdates() != nil ||
 		len(s.HiddenGroups) != 0 || len(s.Commands) != 0 {
 		t.Fatalf("defaults %+v", s)
 	}
@@ -89,8 +89,11 @@ func TestMigrateFakeGroupsM03(t *testing.T) {
 	if !reflect.DeepEqual(s.GroupOrder, []string{"Git", "运维"}) {
 		t.Fatalf("groupOrder %v", s.GroupOrder)
 	}
-	if !s.LaunchAtLogin || s.AutoCheckUpdates || !s.HideUngrouped || !reflect.DeepEqual(s.HiddenGroups, []string{"工具"}) {
+	if !s.LaunchAtLogin || !s.HideUngrouped || !reflect.DeepEqual(s.HiddenGroups, []string{"工具"}) {
 		t.Fatalf("preserved %+v", s)
+	}
+	if legacy := s.LegacyAutoCheckUpdates(); legacy == nil || *legacy {
+		t.Fatalf("legacy autoCheckUpdates = %v", legacy)
 	}
 	if s.PalettePosition == nil || *s.PalettePosition != (Point{100, 200}) {
 		t.Fatalf("position %+v", s.PalettePosition)
@@ -140,24 +143,23 @@ func TestEncodeOmissionRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, key := range []string{"hiddenGroups", "hideUngrouped", "groupOrder", "skippedVersion", "lastUpdateCheckDate"} {
+	for _, key := range []string{"hiddenGroups", "hideUngrouped", "groupOrder", "updatesMigrated", "autoCheckUpdates"} {
 		if strings.Contains(text, key) {
 			t.Fatalf("must omit %q: %s", key, text)
 		}
 	}
-	if !strings.Contains(text, `"autoCheckUpdates": true`) || !strings.Contains(text, `"launchAtLogin": false`) {
+	if !strings.Contains(text, `"launchAtLogin": false`) {
 		t.Fatalf("missing defaults: %s", text)
 	}
 }
 
 func TestISO8601HasNoFraction(t *testing.T) {
-	s := mustDecode(t, `{"commands":[],"lastUpdateCheckDate":"2026-12-10T09:00:00Z"}`)
-	if s.LastUpdateCheckDate == nil {
-		t.Fatal("date not decoded")
+	ts, err := ParseISO8601("2026-12-10T17:00:00+08:00")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
 	}
-	data, _ := EncodeSettings(s)
-	if !strings.Contains(string(data), `"lastUpdateCheckDate": "2026-12-10T09:00:00Z"`) {
-		t.Fatalf("bad date encoding: %s", data)
+	if got := FormatISO8601(ts); got != "2026-12-10T09:00:00Z" {
+		t.Fatalf("bad date encoding: %s", got)
 	}
 }
 
@@ -185,6 +187,8 @@ func TestRealConfigRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode re-encoded: %v", err)
 	}
+	// 旧值只进兜底字段，编码不写回，比较前先清掉。
+	s.legacyAutoCheck = nil
 	if !reflect.DeepEqual(s, back) {
 		t.Fatalf("real config roundtrip differs")
 	}
@@ -193,7 +197,7 @@ func TestRealConfigRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &generic); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"commands", "autoCheckUpdates", "launchAtLogin", "palettePosition", "paletteSize", "groupOrder", "hiddenGroups", "defaultInputSourceID", "lastUpdateCheckDate"} {
+	for _, key := range []string{"commands", "launchAtLogin", "palettePosition", "paletteSize", "groupOrder", "hiddenGroups", "defaultInputSourceID"} {
 		if _, ok := generic[key]; !ok {
 			t.Fatalf("lost key %q", key)
 		}

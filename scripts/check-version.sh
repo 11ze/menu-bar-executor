@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # 校验 app/mygo.json 的版本与最近 git tag 一致。
 #
-# 版本号有两处代码里的副本（mygo.json 与 update.go 的 appVersion，由
-# app/version_test.go 钉住）和一处仓库状态（tag）。发版时 tag 与版本漂移，
-# 更新检查就会一直提示「有新版」。CI 里用 --require-tag，让浅克隆或缺 tag
-# 变成失败而不是悄悄跳过。
+# 版本号只写在 app/mygo.json 一处（updater 清单与 tag 都从它来）。发版时
+# tag 与版本漂移，更新检查就会一直提示「有新版」。CI 里用 --require-tag，
+# 让浅克隆或缺 tag 变成失败而不是悄悄跳过。
 #
 #   ./scripts/check-version.sh                # 本地：没有 tag 就跳过
 #   ./scripts/check-version.sh --require-tag  # CI：没有 tag 直接失败
@@ -32,7 +31,7 @@ fi
 
 if [ "v$version" != "$tag" ]; then
 	echo "版本漂移：app/mygo.json 是 ${version}，最近 tag 是 $tag" >&2
-	echo "发版时把 app/mygo.json 与 app/update.go 的 appVersion 一起改，并与新 tag 同一次推送。" >&2
+	echo "发版时把 app/mygo.json 的 version 改到与新 tag 一致，用 ./scripts/release.sh。" >&2
 	exit 1
 fi
 echo "版本与 tag 一致：$tag"

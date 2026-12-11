@@ -100,23 +100,35 @@ type Point struct{ X, Y float64 }
 type Size struct{ Width, Height float64 }
 
 // Settings 对应 Sources/App/AppSettings.swift。
+//
+// 更新偏好（自动检查、跳过版本、上次检查时间）现在归 mygo 的 updater 插件，
+// 存在它自己的 updater.json 里；这里只留一次性迁移用的标记和旧值。
 type Settings struct {
-	Commands            []Command
-	PalettePosition     *Point
-	PaletteSize         *Size
-	DefaultInputSource  *string
-	LaunchAtLogin       bool
-	LastUpdateCheckDate *time.Time
-	SkippedVersion      *string
-	GroupOrder          []string
-	HiddenGroups        []string
-	HideUngrouped       bool
-	AutoCheckUpdates    bool
+	Commands           []Command
+	PalettePosition    *Point
+	PaletteSize        *Size
+	DefaultInputSource *string
+	LaunchAtLogin      bool
+	GroupOrder         []string
+	HiddenGroups       []string
+	HideUngrouped      bool
+
+	// UpdatesMigrated 为 true 表示旧版 autoCheckUpdates 已搬进 updater.json，
+	// 之后不再读它。
+	UpdatesMigrated bool
+
+	// legacyAutoCheck 只承载旧版写下的 autoCheckUpdates，完成迁移后不再写回。
+	legacyAutoCheck *bool
 }
 
+// LegacyAutoCheckUpdates 返回旧版 autoCheckUpdates 的取值，没写过则为 nil。
+func (s Settings) LegacyAutoCheckUpdates() *bool { return s.legacyAutoCheck }
+
 // DefaultSettings 与旧版 AppSettings() 的默认值一致。
+//
+// 更新相关的默认值不在这里：插件自己的默认是自动检查开着、自动下载关着。
 func DefaultSettings() Settings {
-	return Settings{AutoCheckUpdates: true}
+	return Settings{}
 }
 
 // DecodeSettings 复刻 Swift decodeIfPresent 的宽松语义：缺失取默认值，
@@ -128,8 +140,16 @@ func DecodeSettings(data []byte) (Settings, error) {
 	}
 	s := DefaultSettings()
 	if v, ok := raw["autoCheckUpdates"]; ok {
-		if err := json.Unmarshal(v, &s.AutoCheckUpdates); err != nil {
+		// 旧版的自动检查开关，只留给迁移读一次，不再写回。
+		var legacy bool
+		if err := json.Unmarshal(v, &legacy); err != nil {
 			return Settings{}, fmt.Errorf("autoCheckUpdates: %w", err)
+		}
+		s.legacyAutoCheck = &legacy
+	}
+	if v, ok := raw["updatesMigrated"]; ok {
+		if err := json.Unmarshal(v, &s.UpdatesMigrated); err != nil {
+			return Settings{}, fmt.Errorf("updatesMigrated: %w", err)
 		}
 	}
 	if v, ok := raw["commands"]; ok {
@@ -155,20 +175,6 @@ func DecodeSettings(data []byte) (Settings, error) {
 	if v, ok := raw["launchAtLogin"]; ok {
 		if err := json.Unmarshal(v, &s.LaunchAtLogin); err != nil {
 			return Settings{}, fmt.Errorf("launchAtLogin: %w", err)
-		}
-	}
-	if v, ok := raw["lastUpdateCheckDate"]; ok {
-		var str string
-		if err := json.Unmarshal(v, &str); err == nil {
-			if t, err := ParseISO8601(str); err == nil {
-				s.LastUpdateCheckDate = &t
-			}
-		}
-	}
-	if v, ok := raw["skippedVersion"]; ok {
-		var str string
-		if err := json.Unmarshal(v, &str); err == nil {
-			s.SkippedVersion = &str
 		}
 	}
 	if v, ok := raw["groupOrder"]; ok {
@@ -204,7 +210,7 @@ func DecodeSettings(data []byte) (Settings, error) {
 }
 
 // EncodeSettings 复刻旧版 Encoder 的省略规则：hiddenGroups 空、hideUngrouped false、
-// groupOrder/skippedVersion/lastUpdateCheckDate 为 nil 时不写。输出排序键 + 2 空格缩进。
+// groupOrder 为 nil、未完成更新偏好迁移时不写。输出排序键 + 2 空格缩进。
 func EncodeSettings(s Settings) ([]byte, error) {
 	type pointJSON struct {
 		X float64 `json:"x"`
@@ -215,9 +221,8 @@ func EncodeSettings(s Settings) ([]byte, error) {
 		Height float64 `json:"height"`
 	}
 	m := map[string]any{
-		"autoCheckUpdates": s.AutoCheckUpdates,
-		"commands":         s.Commands,
-		"launchAtLogin":    s.LaunchAtLogin,
+		"commands":      s.Commands,
+		"launchAtLogin": s.LaunchAtLogin,
 	}
 	if s.Commands == nil {
 		m["commands"] = []Command{}
@@ -225,11 +230,8 @@ func EncodeSettings(s Settings) ([]byte, error) {
 	if s.DefaultInputSource != nil {
 		m["defaultInputSourceID"] = *s.DefaultInputSource
 	}
-	if s.LastUpdateCheckDate != nil {
-		m["lastUpdateCheckDate"] = FormatISO8601(*s.LastUpdateCheckDate)
-	}
-	if s.SkippedVersion != nil {
-		m["skippedVersion"] = *s.SkippedVersion
+	if s.UpdatesMigrated {
+		m["updatesMigrated"] = true
 	}
 	if s.GroupOrder != nil {
 		m["groupOrder"] = s.GroupOrder

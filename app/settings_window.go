@@ -31,7 +31,10 @@ type settingsUI struct {
 	rev      *ui.Signal[int]
 
 	launchAtLogin *ui.Signal[bool]
-	autoCheck     *ui.Signal[bool]
+	// 更新偏好在 mygo 的 updater.json 里，不在 settings.json：改动直接交给插件，
+	// 不参与 prefsFromSignals 的落盘。
+	autoCheck    *ui.Signal[bool]
+	autoDownload *ui.Signal[bool]
 
 	// pending 表示设置已改在内存、但还没写盘（新增/复制/删除后点保存才落盘）。
 	pending bool
@@ -181,10 +184,16 @@ func (su *settingsUI) build() {
 	} else {
 		su.launchAtLogin.Set(su.a.settings.LaunchAtLogin)
 	}
+	// 更新偏好从插件读：它以 updater.json 为准，第一次打开设置时这里只是回显。
 	if su.autoCheck == nil {
-		su.autoCheck = ui.NewSignal(su.a.settings.AutoCheckUpdates)
+		su.autoCheck = ui.NewSignal(automaticChecks())
 	} else {
-		su.autoCheck.Set(su.a.settings.AutoCheckUpdates)
+		su.autoCheck.Set(automaticChecks())
+	}
+	if su.autoDownload == nil {
+		su.autoDownload = ui.NewSignal(automaticDownloads())
+	} else {
+		su.autoDownload.Set(automaticDownloads())
 	}
 	su.inputIDs = make(map[string]string, 16)
 	su.inputNames = []string{"不切换"}
@@ -454,10 +463,10 @@ func (su *settingsUI) commit() {
 	su.status.Set("已保存 " + time.Now().Format("15:04:05"))
 }
 
-// prefsFromSignals 把设置分区的三个偏好项从信号写进 st。
+// prefsFromSignals 把设置分区的偏好项从信号写进 st。
+// 更新相关的两项不在其中：它们归 updater 插件，见 setAutoCheckPref 与 setAutoDownloadPref。
 func (su *settingsUI) prefsFromSignals(st *config.Settings) {
 	st.LaunchAtLogin = su.launchAtLogin.Peek()
-	st.AutoCheckUpdates = su.autoCheck.Peek()
 	if id := su.inputIDs[su.inputSource.Peek()]; id != "" {
 		st.DefaultInputSource = &id
 	} else {
@@ -465,9 +474,26 @@ func (su *settingsUI) prefsFromSignals(st *config.Settings) {
 	}
 }
 
-// prefsChanged 把三个偏好项立刻落盘。设置分区没有保存按钮（commit 只在命令分区
+// 两个开关各写各的：另一个开关在界面上的值可能已经过期（用户在更新窗口里刚
+// 改过），一起写回等于把它悄悄盖回去。
+func (su *settingsUI) setAutoCheckPref() {
+	setAutomaticChecks(su.autoCheck.Peek())
+	su.markPrefsSaved()
+}
+
+func (su *settingsUI) setAutoDownloadPref() {
+	setAutomaticDownloads(su.autoDownload.Peek())
+	su.markPrefsSaved()
+}
+
+// markPrefsSaved 是几处「偏好已落盘」共用的提示。
+func (su *settingsUI) markPrefsSaved() {
+	su.status.Set("已保存 " + time.Now().Format("15:04:05"))
+}
+
+// prefsChanged 把设置分区的偏好项立刻落盘。设置分区没有保存按钮（commit 只在命令分区
 // 和检查器里能触发），拨完开关不落盘等于什么都没发生。
-// 只写这三项、不碰 Commands：检查器里未保存的编辑不能被顺带提交。
+// 只写这几项、不碰 Commands：检查器里未保存的编辑不能被顺带提交。
 func (su *settingsUI) prefsChanged() {
 	st := su.a.settings
 	su.prefsFromSignals(&st)
@@ -483,7 +509,7 @@ func (su *settingsUI) prefsChanged() {
 		return
 	}
 	su.a.settings = st
-	su.status.Set("已保存 " + time.Now().Format("15:04:05"))
+	su.markPrefsSaved()
 }
 
 // saveCurrent 把 a.settings 原样写盘（不经过卡片合并），用于新增/删除后。
@@ -680,62 +706,6 @@ func (su *settingsUI) exportSettings() {
 		return
 	}
 	su.status.Set("已导出 " + path)
-}
-
-// checkUpdates 手动检查：跳过 24h 间隔，有新版时提示下载或跳过该版本；
-// 与旧版一致只提示、不自替换。
-func (su *settingsUI) checkUpdates() {
-	su.status.Set("检查中…")
-	go func() {
-		release, err := fetchLatestRelease()
-		if err != nil {
-			msg := "检查失败: " + err.Error()
-			if err == errRateLimited {
-				msg = "检查失败: GitHub 限流，稍后重试"
-			}
-			su.win.Update(func() { su.status.Set(msg) })
-			return
-		}
-		su.touchCheckDate()
-		if !updateAvailable(release.Tag) {
-			su.win.Update(func() { su.status.Set("已是最新版本 " + appVersion) })
-			return
-		}
-		su.win.Update(func() {
-			su.status.Set("发现新版本 " + release.Tag)
-			res, derr := mygo.Dialog.Message(mygo.MessageOptions{
-				Type:    mygo.MessageInfo,
-				Title:   "发现新版本 " + release.Tag,
-				Message: "当前 " + appVersion + "。打开下载页，或跳过该版本（只抑制自动检查）。",
-				Buttons: []string{"打开下载页", "跳过此版本", "稍后"},
-			})
-			if derr != nil {
-				return
-			}
-			switch res.Button {
-			case 0:
-				if release.URL != "" {
-					_ = mygo.Shell.OpenExternal(release.URL)
-				}
-			case 1:
-				v := release.Tag
-				su.a.settings.SkippedVersion = &v
-				su.saveCurrent()
-				su.status.Set("已跳过 " + release.Tag)
-			}
-		})
-	}()
-}
-
-// touchCheckDate 记录成功检查时间并在状态栏提示。
-// 检查时间写的是 a.settings（归 UI 线程所有），整段落回主线程执行。
-func (su *settingsUI) touchCheckDate() {
-	su.win.Update(func() {
-		su.a.touchUpdateCheck()
-		if su.a.settings.LastUpdateCheckDate != nil {
-			su.status.Set("检查于 " + su.a.settings.LastUpdateCheckDate.Format("15:04:05"))
-		}
-	})
 }
 
 // groupsSection 列出全部分组：顺序调整与显示/隐藏（含未分组）。

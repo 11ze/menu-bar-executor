@@ -1,8 +1,13 @@
 name: Release
 
-# 推一个 v* tag 就出包并发布：构建 arm64 与 amd64 两个 zip，逐个验架构与签名，
+# 推一个 v* tag 就出包并发布：构建 arm64 与 amd64 两个包，逐个验架构与签名，
 # 然后建成同名 Release，直接对外可见。推 tag 即发布，没有回头路，动手前先用
 # ./scripts/release.sh --dry-run 看清计划。
+#
+# 每类资产都要有：<slug>-<version>-<arch>.dmg 给人下载，
+# menu-bar-executor-<version>-darwin-<arch>.tar.gz 与 update-darwin-<arch>.json
+# 给应用自更新用。清单由 MYGO_UPDATER_PRIVATE_KEY 签名，缺这个 Secret 就直接失败，
+# 否则发出去的客户端永远收不到更新。
 #
 # 要对已存在的 tag 重出资产，用 Actions 里的这个 workflow 手动运行并填 tag。
 
@@ -66,28 +71,71 @@ jobs:
           go vet ./...
           MBE_CONFIG_DIR="$RUNNER_TEMP/mbe-ci" go test ./... -count=1
 
+      # package.sh 见不到私钥就不出更新归档，看起来又是「构建成功」，所以先卡一道。
+      - name: Check update signing secret
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+            echo "缺少 Secret MYGO_UPDATER_PRIVATE_KEY，构建不出自更新清单。" >&2
+            echo "本地 mygo keygen 生成后，公钥写进 app/mygo.json 的 updates.publicKey，" >&2
+            echo "私钥用 gh secret set MYGO_UPDATER_PRIVATE_KEY --repo $GITHUB_REPOSITORY 传上来。" >&2
+            exit 1
+          fi
+
       - name: Package
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: ./scripts/package.sh
+
+      # Release 说明与更新窗口用同一段文字，都在 CHANGELOG.md 里。
+      - name: Read release notes
+        id: notes
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' app/mygo.json | head -1)
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v v="$version" '
+            $0 ~ "^## " v "([ (（]|$)" { inside = 1; next }
+            inside && /^## / { exit }
+            inside { print }
+          ' CHANGELOG.md | sed '/./,$!d' >"$notes"
+          if [ ! -s "$notes" ]; then
+            echo "CHANGELOG.md 没有 $version 段，补上再发。" >&2
+            exit 1
+          fi
+          echo "path=$notes" >> "$GITHUB_OUTPUT"
 
       - name: Attach assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.name }}
+          NOTES: ${{ steps.notes.outputs.path }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          zips=(dist/*.zip)
-          if [ "${#zips[@]}" -ne 2 ]; then
-            echo "期望 2 个发布包，实际 ${#zips[@]} 个" >&2
+          dmgs=(dist/*.dmg)
+          archives=(dist/*-darwin-*.tar.gz)
+          manifests=(dist/update-darwin-*.json)
+          deltas=(dist/*.delta)
+          if [ "${#dmgs[@]}" -ne 2 ] || [ "${#archives[@]}" -ne 2 ] || [ "${#manifests[@]}" -ne 2 ]; then
+            echo "期望每类 2 个资产，实际 dmg ${#dmgs[@]}、tar.gz ${#archives[@]}、清单 ${#manifests[@]}" >&2
             ls -l dist >&2
             exit 1
           fi
-          ls -l "${zips[@]}"
+          if [ "${#deltas[@]}" -ne 0 ]; then
+            echo "出现 delta 资产，app/mygo.json 的 updates.deltas 应保持 0" >&2
+            ls -l dist >&2
+            exit 1
+          fi
+          assets=("${dmgs[@]}" "${archives[@]}" "${manifests[@]}")
+          ls -l "${assets[@]}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG 已存在，覆盖资产"
-            gh release upload "$TAG" "${zips[@]}" --clobber
+            gh release upload "$TAG" "${assets[@]}" --clobber
           else
             echo "创建 Release ${TAG}（直接对外可见）"
-            gh release create "$TAG" "${zips[@]}" --title "$TAG" --generate-notes
+            gh release create "$TAG" "${assets[@]}" --title "$TAG" --notes-file "$NOTES"
           fi

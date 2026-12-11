@@ -349,3 +349,95 @@ func TestBacktickedPathsExist(t *testing.T) {
 		t.Fatal("文档里没扫到反引号路径，扫描规则大概失效了")
 	}
 }
+
+// goSources 返回 app 下的非测试 Go 文件（相对 app/），用来盯着「有没有自己再实现
+// 一遍框架已经给了的东西」。目录跳过构建产物与依赖。
+func goSources(t *testing.T) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case "build", "node_modules":
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		files = append(files, path)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("扫描 app 失败：%v", err)
+	}
+	if len(files) == 0 {
+		t.Fatal("一个 .go 文件都没扫到，检查的路径是不是错了")
+	}
+	return files
+}
+
+// TestUpdateDelegatedToMygo 盯住检查更新这一条链：请求 release、比较版本、下载与
+// 安装都归 mygo 的 updater 插件，仓库里不能再自己写一份。
+//
+// 之前 app 里手写过 GitHub API 请求 + 版本比较 + 通知，发版脚本也得跟着自己拼
+// update-darwin-*.json；换成原生之后这些都消失了，但代码放回去了不会有人发现，
+// 所以这里把「不许回来」写成测试。
+func TestUpdateDelegatedToMygo(t *testing.T) {
+	// 正面证据：确实在用原生的 updater，而不是删干净了事。
+	if got := readRepo(t, "app/update.go"); !strings.Contains(got, "plugins/updater") {
+		t.Error("app/update.go 没有用 mygo 的 plugins/updater：检查更新又变成自研了？")
+	}
+	if got := readRepo(t, "app/main.go"); !strings.Contains(got, "mygo.Updater.ConfirmStart()") {
+		t.Error("app/main.go 没有调 mygo.Updater.ConfirmStart()：菜单栏应用没有窗口，不确认启动会被当成崩溃回滚")
+	}
+
+	// 反面证据：手写实现的痕迹不许回来。
+	banned := []struct {
+		pattern string
+		why     string
+	}{
+		{`api\.github\.com`, "自己请求 GitHub release API（应交给 mygo.Updater）"},
+		{`func Compare\(`, "自己写版本比较（mygo 在 updater 内部比较）"},
+		{`func ParseVersion\(`, "自己解析版本号（mygo 在 updater 内部解析）"},
+	}
+	checked := 0
+	for _, path := range goSources(t) {
+		text := readApp(t, path)
+		for _, b := range banned {
+			checked++
+			if regexp.MustCompile(b.pattern).MatchString(text) {
+				t.Errorf("%s 里有%s，改回原生实现", filepath.ToSlash(path), b.why)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("没扫到任何候选文件，扫描规则大概失效了")
+	}
+
+	// 版本号只有 app/mygo.json 一处：脚本与 workflow 不许再引用 Go 里的副本。
+	for _, path := range repoFiles(t) {
+		switch {
+		case strings.HasPrefix(path, "scripts/"), strings.HasPrefix(path, filepath.Join(".github", "workflows")):
+		default:
+			continue
+		}
+		if strings.Contains(readRepo(t, path), "appVersion") {
+			t.Errorf("%s 引用了 appVersion：版本号只该读 app/mygo.json", filepath.ToSlash(path))
+		}
+	}
+}
+
+// readApp 读 app 内的文件（path 相对 app/，即测试的工作目录）。
+func readApp(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读 %s 失败：%v", path, err)
+	}
+	return string(raw)
+}
