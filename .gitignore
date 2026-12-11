@@ -27,6 +27,7 @@ Release/
 *.app
 *.dmg
 *.zip
+/dist/
 
 # 日志
 Logs/
