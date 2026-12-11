@@ -13,29 +13,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint:
-    name: Architecture & UI lint
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-      - name: Run lint checks
-        run: ./scripts/lint.sh
-
-  test:
-    name: Build and test
+  go:
+    name: Go vet and test
     runs-on: macos-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
     steps:
       - uses: actions/checkout@v6
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate project
-        run: xcodegen generate
-      - name: Run unit tests
-        run: |
-          xcodebuild test \
-            -project menu-bar-executor.xcodeproj \
-            -scheme MenuBarExecutorTests \
-            -destination 'platform=macOS' \
-            -derivedDataPath "$RUNNER_TEMP/build"
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: MBE_CONFIG_DIR="$RUNNER_TEMP/mbe-ci" go test ./... -count=1
