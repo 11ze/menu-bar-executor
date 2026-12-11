@@ -26,7 +26,7 @@ elif command -v mygo >/dev/null 2>&1; then
 elif [ -x "$HOME/go/bin/mygo" ]; then
 	mygo="$HOME/go/bin/mygo"
 else
-	echo "找不到 mygo。先运行：go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.10" >&2
+	echo "找不到 mygo。先运行：go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.11" >&2
 	exit 1
 fi
 
