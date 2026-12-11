@@ -1,0 +1,88 @@
+name: Release
+
+# 推一个 v* tag 就出包：构建 arm64 与 amd64 两个 zip，逐个验架构与签名，
+# 然后挂到同名 Release 上。Release 默认建成 draft——包是自动出的，对外发布
+# 这一步仍要人点一下 Publish（draft 对应用内的更新检查不可见）。
+# 想改成推 tag 就直接发布，把下面的 --draft 去掉。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 重建哪个 tag（必须已存在，例如 v1.10.2）
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and attach assets
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: echo "name=${INPUT_TAG:-$REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        with:
+          # 取 tag 本身，并且要完整历史：版本校验要 git describe 出 tag。
+          ref: ${{ steps.tag.outputs.name }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+
+      - name: Install mygo
+        run: |
+          go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.10
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Version matches tag
+        run: ./scripts/check-version.sh --require-tag
+
+      - name: Vet and test
+        working-directory: app
+        run: |
+          go vet ./...
+          MBE_CONFIG_DIR="$RUNNER_TEMP/mbe-ci" go test ./... -count=1
+
+      - name: Package
+        run: ./scripts/package.sh
+
+      - name: Attach assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(dist/*.zip)
+          if [ "${#zips[@]}" -ne 2 ]; then
+            echo "期望 2 个发布包，实际 ${#zips[@]} 个" >&2
+            ls -l dist >&2
+            exit 1
+          fi
+          ls -l "${zips[@]}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，覆盖资产"
+            gh release upload "$TAG" "${zips[@]}" --clobber
+          else
+            echo "创建 draft Release $TAG"
+            gh release create "$TAG" "${zips[@]}" --draft --title "$TAG" --generate-notes
+          fi
