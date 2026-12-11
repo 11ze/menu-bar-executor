@@ -10,9 +10,11 @@
 
 ## mygo 升级
 
-- `./scripts/bump-mygo.sh` 把 mygo 升到最新的 `v1.0.0-beta.N`（也可指定版本）：`go.mod`、`go.sum` 和文档、脚本、workflow 里的 install 命令一次改齐。只用这个脚本，别手改单处。
+- `./scripts/bump-mygo.sh` 把 mygo 升到最新的 `v1.0.0-beta.N`（也可指定版本）：`go.mod`、`go.sum` 和文档、脚本里的 install 命令一次改齐。只用这个脚本，别手改单处。
 - `.github/workflows/bump-mygo.yml` 每周一自动跑：`./scripts/check.sh` 绿就开 PR 并直接 squash 合并，红了不动 `main`。手动重跑用 workflow_dispatch。
 - 自动合并的门禁只有 `check.sh`，界面与交互的变化它看不见。介意就合并后跑一遍 `./scripts/check-demo.sh`。
+- 脚本会硬失败并点名 `.github/workflows/` 里写死版本的文件：`GITHUB_TOKEN` 没有 workflows 作用域，带 workflow 改动的 push 服务端会拒。所以 workflow 只从 `app/go.mod` 推导 mygo 版本（见 `release.yml` 的 Install mygo）。
+- 仓库设置里要留着 "Allow GitHub Actions to create and approve pull requests"，否则机器人建不了 PR，Merge 步会红。
 
 ## 演示动图
 

@@ -7,6 +7,9 @@ name: Bump mygo
 # 文件改动的 push 会被服务端拒。所以 workflow 里的 mygo 版本一律从 app/go.mod
 # 推导（见 release.yml 的 Install mygo），别在那儿写死数字。
 #
+# 仓库设置里必须打开 "Allow GitHub Actions to create and approve pull requests"，
+# 否则 GITHUB_TOKEN 建不了 PR（`pull-requests: write` 管不着这个开关）。
+#
 # 门禁只有 ./scripts/check.sh（与 ci.yml 同一个入口）。它证明的是编译与现有测试：
 # 界面与交互的变化不会被它拦住——演示动图的字节比对刻意不进 CI（ffmpeg 版本一变
 # 就假红，见 scripts/check-demo.sh 的说明），所以自动合并意味着接受这一块风险。
@@ -23,6 +26,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+
 concurrency:
   group: bump-mygo
   cancel-in-progress: false
@@ -68,12 +72,13 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "${branch}"
           git commit -am "chore(deps): 升 mygo 到 v${VERSION}"
-          git push -u origin "${branch}"
+          # --force：上一次跑到中途失败可能留下同名分支，不加就 non-fast-forward 卡住。
+          git push -u --force origin "${branch}"
           # body 走文件，别塞进命令行参数：里面有反引号。
           cat > "$RUNNER_TEMP/pr-body.md" <<'BODY'
           由 `.github/workflows/bump-mygo.yml` 定时生成。
 
-          - 版本号已在文档、脚本、workflow 中同步，`TestMygoVersionConsistent` 守住了这一点
+          - 版本号已在文档与脚本中同步，`TestMygoVersionConsistent` 守住了这一点
           - `./scripts/check.sh` 已通过（只证明编译与现有测试，界面变化它看不见）
           BODY
           gh pr create \
