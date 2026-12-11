@@ -19,7 +19,7 @@ import (
 
 const (
 	updaterRepo = "11ze/menu-bar-executor"
-	appVersion  = "1.11.1"
+	appVersion  = "1.11.2"
 
 	updateRequestTimeout = 15 * time.Second
 	minCheckInterval     = 24 * time.Hour
