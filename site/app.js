@@ -7,31 +7,32 @@
 const clone = value => JSON.parse(JSON.stringify(value));
 
 const seedCommands = [
-  {id:1, name:'当前 IP 地址', command:'ipconfig getifaddr en0', group:'状态速览', auto:true, direct:true, notify:false, hidden:false, output:'192.168.31.108', tag:'自动'},
-  {id:2, name:'查看 Git 分支', command:'git branch --show-current', group:'状态速览', auto:true, direct:false, notify:false, hidden:false, directory:'~/Developer/menu-bar-executor', output:'main', tag:'自动'},
-  {id:3, name:'启动 Docker 服务', command:'open -a Docker', group:'开发工具', auto:false, direct:true, notify:true, hidden:false, output:'', tag:'通知'},
-  {id:4, name:'启动本地开发环境', command:'cd ~/Developer/workspace && docker compose up -d', group:'开发工具', auto:false, direct:false, notify:true, hidden:false, directory:'~/Developer/workspace', output:'Container workspace-db  Started\nContainer workspace-app  Started', tag:'通知'},
-  {id:5, name:'清理 Xcode 缓存', command:'rm -rf ~/Library/Developer/Xcode/DerivedData/*', group:'开发工具', auto:false, direct:true, notify:true, hidden:false, output:'', tag:'直接'},
-  {id:6, name:'显示隐藏文件', command:'defaults write com.apple.finder AppleShowAllFiles -bool true\nkillall Finder', group:'日常操作', auto:false, direct:true, notify:true, hidden:false, output:'', tag:'通知'},
-  {id:7, name:'刷新 DNS 缓存', command:'sudo dscacheutil -flushcache', group:'日常操作', auto:false, direct:true, notify:true, hidden:false, output:'sudo: a terminal is required to read the password', failed:true, tag:'直接'}
+  {id:1, name:'显示本机 IP', command:'ipconfig getifaddr en0', group:'状态', auto:true, direct:true, notify:false, hidden:false, output:'192.168.31.108'},
+  {id:2, name:'显示当前分支', command:'git branch --show-current', group:'状态', auto:true, direct:false, notify:false, hidden:false, directory:'~/Developer/menu-bar-executor', output:'main'},
+  {id:3, name:'打开 Docker', command:'open -a Docker', group:'开发', auto:false, direct:true, notify:true, hidden:false, output:''},
+  {id:4, name:'启动本地环境', command:'cd ~/Developer/workspace && docker compose up -d', group:'开发', auto:false, direct:false, notify:true, hidden:false, directory:'~/Developer/workspace', output:'Container workspace-db  Started\nContainer workspace-app  Started'},
+  {id:5, name:'清理 Xcode 缓存', command:'rm -rf ~/Library/Developer/Xcode/DerivedData/*', group:'开发', auto:false, direct:true, notify:true, hidden:false, output:''},
+  {id:6, name:'显示隐藏文件', command:'defaults write com.apple.finder AppleShowAllFiles -bool true\nkillall Finder', group:'日常', auto:false, direct:true, notify:true, hidden:false, output:''},
+  {id:7, name:'刷新 DNS 缓存', command:'sudo dscacheutil -flushcache', group:'日常', auto:false, direct:true, notify:true, hidden:false, output:'sudo: a terminal is required to read the password', failed:true}
 ];
 
 const seedRecords = [
-  {id:101, name:'启动本地开发环境', command:'cd ~/Developer/workspace && docker compose up -d', success:true, group:'开发工具', day:'今天', time:'今天 10:42:08', mode:'手动执行', output:'Container workspace-db  Started\nContainer workspace-app  Started'},
-  {id:102, name:'刷新 DNS 缓存', command:'sudo dscacheutil -flushcache', success:false, group:'日常操作', day:'今天', time:'今天 10:38:51', mode:'手动执行', output:'sudo: a terminal is required to read the password'},
-  {id:103, name:'启动 Docker 服务', command:'open -a Docker', success:true, group:'开发工具', day:'今天', time:'今天 10:37:22', mode:'手动执行', output:''},
-  {id:104, name:'显示隐藏文件', command:'defaults write com.apple.finder AppleShowAllFiles -bool true\nkillall Finder', success:true, group:'日常操作', day:'今天', time:'今天 09:18:04', mode:'手动执行', output:''},
-  {id:105, name:'打开下载文件夹', command:'open ~/Downloads', success:true, group:'日常操作', day:'昨天', time:'昨天 18:06:34', mode:'手动执行', output:''},
-  {id:106, name:'查看 Git 分支', command:'git branch --show-current', success:true, group:'状态速览', day:'昨天', time:'昨天 17:52:10', mode:'手动执行', output:'main'}
+  {id:101, name:'启动本地环境', command:'cd ~/Developer/workspace && docker compose up -d', success:true, group:'开发', day:'今天', time:'今天 10:42:08', mode:'手动执行', output:'Container workspace-db  Started\nContainer workspace-app  Started'},
+  {id:102, name:'刷新 DNS 缓存', command:'sudo dscacheutil -flushcache', success:false, group:'日常', day:'今天', time:'今天 10:38:51', mode:'手动执行', output:'sudo: a terminal is required to read the password'},
+  {id:103, name:'打开 Docker', command:'open -a Docker', success:true, group:'开发', day:'今天', time:'今天 10:37:22', mode:'手动执行', output:''},
+  {id:104, name:'显示隐藏文件', command:'defaults write com.apple.finder AppleShowAllFiles -bool true\nkillall Finder', success:true, group:'日常', day:'今天', time:'今天 09:18:04', mode:'手动执行', output:''},
+  {id:105, name:'打开下载文件夹', command:'open ~/Downloads', success:true, group:'日常', day:'昨天', time:'昨天 18:06:34', mode:'手动执行', output:''},
+  {id:106, name:'显示当前分支', command:'git branch --show-current', success:true, group:'状态', day:'昨天', time:'昨天 17:52:10', mode:'手动执行', output:'main'}
 ];
 
-const seedGroupOrder = ['状态速览', '开发工具', '日常操作'];
-const seedSettings = {launch:true, updates:true, input:'不切换', shortcut:'⌃⌥Space'};
+const seedGroupOrder = ['状态', '开发', '日常'];
+const seedSettings = {launch:true, updates:true, input:'不切换', shortcut:'⌥V'};
 
 const state = {
   commands: clone(seedCommands),
   records: clone(seedRecords),
   groupOrder: [...seedGroupOrder],
+  saved: {commands: clone(seedCommands), groupOrder: [...seedGroupOrder]},
   hiddenGroups: new Set(),
   hideUngrouped: false,
   route: 'commands',
@@ -40,17 +41,13 @@ const state = {
   inspectorDirty: false,
   creating: false,
   query: '',
-  renamingGroup: null,
   panelOpen: true,
   panelQuery: '',
   panelActive: 0,
   metaHeld: false,
-  historyQuery: '',
-  onlyFailed: false,
   selectedRecord: 101,
   listWidth: 360,
-  settings: {...seedSettings},
-  confirmAction: null
+  settings: {...seedSettings}
 };
 
 /* ==========================================================================
@@ -62,12 +59,13 @@ const PINYIN_MAP = {当:'dang', 前:'qian', 地:'di', 址:'zhi', 查:'cha', 看:
 const SEARCH_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>';
 const SEARCH_SMALL_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>';
 const PLUS_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const CLEAR_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="currentColor"/><path d="M5.4 5.4l5.2 5.2M10.6 5.4l-5.2 5.2" fill="none" stroke="var(--surface)" stroke-width="1.6" stroke-linecap="round"/></svg>';
 const PLUS_SMALL_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
 const TERMINAL_ICON = '<span class="nav-icon" aria-hidden="true">›_</span>';
 const CLOCK_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>';
 const SLIDERS_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
-const EYE_OFF_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>';
+const EYE_OFF_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>';
 const CHEVRON_SVG = '<svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const PLAY_SVG = '<svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>';
 const COPY_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -298,27 +296,39 @@ function pruneHiddenGroups() {
   }
 }
 
-function deriveTag(command) {
-  if (command.auto) return '自动';
-  if (command.notify) return '通知';
-  if (command.direct) return '直接';
-  return '手动';
+// commandTags 与原生 CommandLibrary 行标签一致：直接 / 自动 / 已隐藏，可同时出现。
+// 注意顺序与颜色都和 app/library.go 的行标签对齐（自动用 --selected-text）。
+function commandTags(command) {
+  const tags = [];
+  if (command.direct) tags.push('直接');
+  if (command.auto) tags.push('自动');
+  if (command.hidden) tags.push('已隐藏');
+  return tags;
 }
 
-function displayTag(command) {
-  return command.tag || deriveTag(command);
+function commandTagsHTML(command) {
+  const tags = commandTags(command);
+  if (!tags.length) return '';
+  const items = tags
+    .map(text => `<span class="cmd-tag${text === '自动' ? ' is-auto' : ''}">${escapeHTML(text)}</span>`)
+    .join('');
+  return `<span class="cmd-tags">${items}</span>`;
 }
 
 function filteredCommands() {
-  if (state.query.trim()) return state.commands.filter(command => matchesName(command.name, state.query));
-  if (state.filter.kind === 'group') return state.commands.filter(command => (command.group || '') === state.filter.group);
-  return state.commands;
-}
-
-function groupedCommands(list) {
-  return allGroupKeys()
-    .map(group => ({group, items: list.filter(command => (command.group || '') === group)}))
-    .filter(entry => entry.items.length > 0);
+  // 搜索跟着当前筛选走：全部命令=在全部命令里搜（名称、命令原文、分组名），
+  // 分组/未分组=只在这一组里搜（名称与命令原文），别组的命中不串进来。
+  const scoped = state.filter.kind === 'group';
+  const within = scoped
+    ? state.commands.filter(command => (command.group || '') === state.filter.group)
+    : state.commands;
+  const query = state.query.trim();
+  if (!query) return within;
+  const q = query.toLowerCase();
+  return within.filter(command =>
+    matchesName(command.name, query) ||
+    String(command.command || '').toLowerCase().includes(q) ||
+    (!scoped && String(command.group || '').toLowerCase().includes(q)));
 }
 
 function ensureSelectedCommand() {
@@ -340,7 +350,7 @@ function ensureSelectionInFilter() {
 }
 
 function ensureRecordSelection() {
-  const list = historyRecords();
+  const list = state.records;
   if (!list.some(record => record.id === state.selectedRecord)) {
     state.selectedRecord = list[0]?.id ?? null;
   }
@@ -400,12 +410,9 @@ function paletteListMarkup() {
 
 function panelMarkup() {
   return `<section class="palette" aria-label="命令面板" data-screen-label="命令面板">
-    <div class="palette-search">${SEARCH_SVG}<input id="palette-search" type="text" placeholder="搜索命令名称或拼音" aria-label="搜索命令名称或拼音" autocomplete="off" spellcheck="false" value="${escapeAttr(state.panelQuery)}"></div>
+    <div class="palette-search">${SEARCH_SVG}<input id="palette-search" type="text" placeholder="搜索命令名称或拼音" aria-label="搜索命令名称或拼音" autocomplete="off" spellcheck="false" value="${escapeAttr(state.panelQuery)}"><button class="search-clear" type="button" data-action="clearPanelSearch" aria-label="清空搜索" title="清空搜索">${CLEAR_SVG}</button></div>
     <div class="palette-list" id="palette-list"></div>
-    <footer class="palette-foot">
-      <span class="palette-help">↑↓ 选择 · ↵ 执行</span>
-      <span class="palette-links"><button type="button" data-route="history">执行历史</button><button type="button" data-route="settings">设置</button></span>
-    </footer>
+    <div class="palette-foot" aria-hidden="true"></div>
   </section>`;
 }
 
@@ -432,7 +439,7 @@ function renderPanel() {
   const host = $('#win-palette');
   if (!host) return;
   if (!state.panelOpen) {
-    host.innerHTML = '<div class="panel-closed"><strong>面板已收起</strong><span>按 ⌃⌥Space 或点击下方按钮呼出。</span><button type="button" data-action="togglePanel">呼出面板</button></div>';
+    host.innerHTML = '<div class="panel-closed"><strong>面板已收起</strong><span>按 ⌥V 或点击下方按钮呼出。</span><button type="button" data-action="togglePanel">呼出面板</button></div>';
   } else {
     host.innerHTML = panelMarkup();
     renderPanelList();
@@ -442,7 +449,12 @@ function renderPanel() {
 }
 
 function setPanelOpen(open, focus = true) {
+  const wasOpen = state.panelOpen;
   state.panelOpen = !!open;
+  if (state.panelOpen && !wasOpen) {
+    state.panelQuery = '';
+    state.panelActive = 0;
+  }
   renderPanel();
   if (state.panelOpen && focus) requestAnimationFrame(() => $('#palette-search')?.focus());
 }
@@ -475,11 +487,6 @@ function ensureRecordFromCommand(command) {
   state.records.unshift(record);
   state.records = state.records.slice(0, 100);
   state.selectedRecord = record.id;
-  if (state.onlyFailed && record.success) {
-    state.onlyFailed = false;
-    const checkbox = $('#only-failed');
-    if (checkbox) checkbox.checked = false;
-  }
   markDirty();
   if (state.route === 'history') {
     ensureRecordSelection();
@@ -497,9 +504,6 @@ function executeCommand(command) {
 function sidebarMarkup() {
   const named = orderedGroups();
   const groupItems = named.map(group => {
-    if (state.renamingGroup === group) {
-      return `<div class="group-rename"><input id="group-rename-input" data-old="${escapeAttr(group)}" value="${escapeAttr(group)}" aria-label="重命名分组"></div>`;
-    }
     const active = state.route === 'commands' && state.filter.kind === 'group' && state.filter.group === group;
     const hidden = isGroupHidden(group);
     return `<button type="button" class="nav-item group-nav${active ? ' is-active' : ''}${hidden ? ' is-hidden-group' : ''}" data-route="commands" data-filter-kind="group" data-group="${escapeAttr(group)}" data-group-key="${escapeAttr(group)}" aria-current="${active ? 'true' : 'false'}">
@@ -521,38 +525,34 @@ function sidebarMarkup() {
 }
 
 function commandTitle() {
-  if (state.query.trim()) return '搜索结果';
-  if (state.filter.kind === 'group') return groupLabel(state.filter.group);
-  return '全部命令';
+  const scoped = state.filter.kind === 'group';
+  if (state.query.trim()) return scoped ? `「${groupLabel(state.filter.group)}」搜索结果` : '搜索结果';
+  return scoped ? groupLabel(state.filter.group) : '全部命令';
 }
 
-function commandNote() {
-  if (state.filter.kind === 'group' && isGroupHidden(state.filter.group)) {
-    return '此分组已隐藏，组内命令不会出现在面板，自动执行已暂停。';
-  }
-  return '';
+// commandSearchPlaceholder 让搜索框自己说明搜哪一层，避免以为还在搜全部命令。
+function commandSearchPlaceholder() {
+  if (state.filter.kind === 'group') return `在「${groupLabel(state.filter.group)}」中搜索`;
+  return '搜索全部命令';
 }
 
 function commandRow(command) {
   const selected = !state.creating && command.id === state.selectedId;
-  const hidden = isCommandHidden(command);
   return `<button type="button" class="cmd-row${selected ? ' is-selected' : ''}" data-command-id="${command.id}" aria-current="${selected ? 'true' : 'false'}">
     <span class="cmd-main">
       <span class="cmd-name">${highlightName(command.name, state.query)}</span>
     </span>
-    <span class="cmd-tag${hidden ? ' is-hidden' : ''}">${hidden ? '已隐藏' : escapeHTML(displayTag(command))}</span>
+    ${commandTagsHTML(command)}
   </button>`;
 }
 
 function renderCommandList() {
   const title = $('#command-list-title');
   if (title) title.textContent = commandTitle();
-  const note = $('#command-list-note');
-  if (note) note.textContent = commandNote();
   const host = $('#command-list');
   if (!host) return;
-  const groups = groupedCommands(filteredCommands());
-  if (!groups.length) {
+  const commands = filteredCommands();
+  if (!commands.length) {
     let titleText = '没有匹配的命令';
     let detail = '试试其他名称，或清空搜索。';
     let action = 'clearCommandSearch';
@@ -571,16 +571,14 @@ function renderCommandList() {
     host.innerHTML = `<div class="list-empty"><strong>${escapeHTML(titleText)}</strong><span>${escapeHTML(detail)}</span>${label ? `<button type="button" data-action="${action}">${escapeHTML(label)}</button>` : ''}</div>`;
     return;
   }
-  host.innerHTML = groups.map(entry => `<div class="group-head">${escapeHTML(groupLabel(entry.group))}</div>${entry.items.map(commandRow).join('')}`).join('');
+  host.innerHTML = commands.map(commandRow).join('');
 }
 
 function commandsRouteMarkup() {
   return `<div class="route route-commands is-active">
     <section class="command-list-pane" style="--list-w:${state.listWidth}px">
       <div class="list-head"><h2 id="command-list-title">${escapeHTML(commandTitle())}</h2><button type="button" class="icon-btn" data-action="addCommand" aria-label="添加命令" title="添加命令">${PLUS_SVG}</button></div>
-      <div class="list-search"><div class="searchbox">${SEARCH_SMALL_SVG}<input id="command-search" type="text" placeholder="搜索全部命令" aria-label="搜索全部命令" autocomplete="off" spellcheck="false" value="${escapeAttr(state.query)}"></div></div>
-      <div class="list-columns"><span>命令</span><span>状态</span></div>
-      <div class="list-note" id="command-list-note"></div>
+      <div class="list-search"><div class="searchbox">${SEARCH_SMALL_SVG}<input id="command-search" type="text" placeholder="${escapeAttr(commandSearchPlaceholder())}" aria-label="${escapeAttr(commandSearchPlaceholder())}" autocomplete="off" spellcheck="false" value="${escapeAttr(state.query)}"><button class="search-clear" type="button" data-action="clearCommandSearch" aria-label="清空搜索" title="清空搜索">${CLEAR_SVG}</button></div></div>
       <div class="list-scroll" id="command-list"></div>
     </section>
     <div class="lib-splitter" id="list-splitter" role="separator" aria-orientation="vertical" aria-label="调整命令列表宽度" aria-valuemin="280" aria-valuemax="520" aria-valuenow="${state.listWidth}" tabindex="0"></div>
@@ -654,17 +652,14 @@ function pauseHint(auto, hidden, group) {
 }
 
 function inspectorMarkup(command) {
-  const title = command.name || (state.creating ? '新建命令' : '未命名命令');
-  const badge = state.creating ? '<span class="edit-badge">新建</span>' : '';
   const normalize = value => escapeAttr(value ?? '');
   const toggle = (name, checked, label, extra = '') => `<div class="switch-row"><span class="switch-label">${label}${extra ? `<small>${extra}</small>` : ''}</span><button type="button" class="switch" role="switch" aria-label="${escapeAttr(label)}" aria-checked="${checked ? 'true' : 'false'}" data-toggle="${name}"></button></div>`;
-  return `<header class="inspector-head"><h2 id="inspector-title">${escapeHTML(title)}</h2>${badge}</header>
-    <form class="inspector-form" id="inspector-form" autocomplete="off" novalidate>
-      <label class="field"><span class="field-label">命令名称</span><input name="name" type="text" value="${normalize(command.name)}" placeholder="例如：启动 Docker 服务"></label>
+  return `<form class="inspector-form" id="inspector-form" autocomplete="off" novalidate>
+      <label class="field"><span class="field-label">命令名称</span><input name="name" type="text" value="${normalize(command.name)}" placeholder="例如：显示本机 IP"></label>
       <label class="field"><span class="field-label">命令内容</span><textarea name="command" spellcheck="false" placeholder="输入 shell 命令">${escapeHTML(command.command)}</textarea></label>
       <div class="field-row">
         <div class="field group-field"><span class="field-label">分组</span><div class="combobox" id="inspector-group-combo"><input name="group" type="text" value="${normalize(command.group)}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="分组" placeholder="选择或输入分组"><button type="button" class="combo-toggle" data-action="toggleGroupMenu" aria-label="展开分组列表" tabindex="-1">${CHEVRON_SVG}</button></div></div>
-        <div class="field dir-field"><span class="field-label">工作目录</span><div class="dir-row"><input name="directory" type="text" value="${normalize(command.directory)}" placeholder="默认工作目录"><button type="button" class="dir-pick" data-action="directory">选择…</button></div></div>
+        <div class="field dir-field"><span class="field-label">工作目录</span><div class="dir-row"><input name="directory" type="text" value="${normalize(command.directory)}" placeholder="默认工作目录"></div></div>
       </div>
       <div class="switch-list">
         ${toggle('auto', command.auto, '自动执行', '每次打开面板都会运行')}
@@ -676,9 +671,10 @@ function inspectorMarkup(command) {
     </form>
     <footer class="inspector-foot">
       <button type="button" class="foot-btn" data-action="dryRunInspector">${PLAY_SVG}试跑</button>
-      <button type="button" class="foot-btn quiet" data-action="duplicateCommand">复制副本</button>
+      <button type="button" class="foot-btn" data-action="deleteInspector">删除</button>
       <span class="spacer"></span>
-      <button type="button" class="foot-btn quiet" data-action="cancelInspector">取消</button>
+      <span class="foot-dirty" hidden><span class="foot-dirty-dot"></span>未保存</span>
+      <button type="button" class="foot-btn quiet" data-action="revertInspector">撤销</button>
       <button type="button" class="foot-btn primary" data-action="saveInspector">保存更改</button>
     </footer>`;
 }
@@ -704,13 +700,35 @@ function renderInspector() {
   }
   host.innerHTML = inspectorMarkup(command);
   updateInspectorHint();
+  syncInspectorDirty();
 }
 
-function markInspectorDirty() {
-  if (state.inspectorDirty || state.creating) return;
-  state.inspectorDirty = true;
-  const head = document.querySelector('#inspector .inspector-head');
-  if (head) head.insertAdjacentHTML('beforeend', '<span class="edit-badge">编辑中</span>');
+// inspectorIsDirty 与 Go 版一致：逐字段比对已保存数据，而不是「改过就算脏」，
+// 所以手动把字段改回原值后「未保存」会自动消失。
+function inspectorIsDirty() {
+  if (state.creating) return true;
+  if (state.commands.length !== state.saved.commands.length) return true;
+  const saved = state.saved.commands.find(command => command.id === state.selectedId);
+  const data = readInspectorForm();
+  if (!saved || !data) return false;
+  const trimmed = value => (value ?? '').trim();
+  return trimmed(data.name) !== trimmed(saved.name)
+    || data.command !== saved.command
+    || trimmed(data.group) !== trimmed(saved.group)
+    || trimmed(data.directory) !== trimmed(saved.directory)
+    || data.auto !== saved.auto
+    || data.direct !== saved.direct
+    || data.notify !== saved.notify
+    || data.hidden !== saved.hidden;
+}
+
+// syncInspectorDirty 让「未保存」徽标始终等于真实差异。
+function syncInspectorDirty() {
+  state.inspectorDirty = inspectorIsDirty();
+  const badge = document.querySelector('#inspector .foot-dirty');
+  if (!badge) return;
+  if (state.inspectorDirty) badge.removeAttribute('hidden');
+  else badge.setAttribute('hidden', '');
 }
 
 function readInspectorForm() {
@@ -737,7 +755,6 @@ function saveInspector() {
     return;
   }
   const existing = state.creating ? null : selectedCommand();
-  data.tag = deriveTag(data);
   if (existing) {
     Object.assign(existing, data);
   } else {
@@ -748,20 +765,57 @@ function saveInspector() {
   }
   if (data.group && !state.groupOrder.includes(data.group)) state.groupOrder.push(data.group);
   pruneHiddenGroups();
+  state.saved = {commands: clone(state.commands), groupOrder: [...state.groupOrder]};
   markDirty();
   renderLibrary();
   showToast(existing ? '已保存更改' : '已添加示例命令');
 }
 
-function cancelInspector() {
+// revertInspector 撤销本次全部未保存修改（含新增、删除）：回到上次保存的状态。
+function revertInspector() {
+  closePopover();
   if (state.creating) {
     state.creating = false;
     ensureSelectedCommand();
     renderLibrary();
+    showToast('已撤销；未保存的新命令已丢弃');
     return;
   }
-  closePopover();
-  renderInspector();
+  const prevId = state.selectedId;
+  const prevIndex = state.commands.findIndex(command => command.id === prevId);
+  state.commands = clone(state.saved.commands);
+  state.groupOrder = [...state.saved.groupOrder];
+  pruneHiddenGroups();
+  const vanished = !state.commands.some(command => command.id === prevId);
+  if (vanished && state.commands.length) {
+    const index = Math.min(Math.max(prevIndex, 0), state.commands.length - 1);
+    state.selectedId = state.commands[index].id;
+  }
+  renderLibrary();
+  showToast(vanished ? '已撤销；原命令已不存在，已切到相邻命令' : '已撤销到上次保存的状态');
+}
+
+// deleteInspector 删除前确认；文案与原生「删除命令？」sheet 一致。
+function deleteInspector() {
+  if (state.creating) return;
+  const index = state.commands.findIndex(command => command.id === state.selectedId);
+  if (index < 0) return;
+  const command = state.commands[index];
+  const name = (command.name || '').trim() || command.command;
+  openConfirm({
+    title: '删除命令？',
+    message: `将删除「${name}」。此操作无法撤销。`,
+    confirmLabel: '删除命令',
+    danger: true,
+    onConfirm: () => {
+      state.commands.splice(index, 1);
+      const neighbor = state.commands[Math.min(index, state.commands.length - 1)];
+      state.selectedId = neighbor ? neighbor.id : null;
+      markDirty();
+      renderLibrary();
+      showToast('已删除，点「保存更改」后生效');
+    }
+  });
 }
 
 function addCommand() {
@@ -771,29 +825,6 @@ function addCommand() {
   state.query = '';
   renderLibrary();
   requestAnimationFrame(() => $('#inspector-form input[name="name"]')?.focus());
-}
-
-function uniqueCommandName(base) {
-  const names = new Set(state.commands.map(command => command.name));
-  let name = `${base} 副本`;
-  let index = 2;
-  while (names.has(name)) name = `${base} 副本 ${index++}`;
-  return name;
-}
-
-function duplicateCommand() {
-  const command = selectedCommand();
-  if (!command) {
-    showToast('先选择一条已保存的命令');
-    return;
-  }
-  const copy = {...clone(command), id: nextId(), name: uniqueCommandName(command.name)};
-  state.commands.splice(state.commands.indexOf(command) + 1, 0, copy);
-  state.selectedId = copy.id;
-  state.creating = false;
-  markDirty();
-  renderLibrary();
-  showToast(`已复制「${copy.name}」`);
 }
 
 function dryRunInspector(anchor) {
@@ -806,9 +837,19 @@ function dryRunInspector(anchor) {
   }
   const saved = selectedCommand();
   const name = form.querySelector('[name="name"]').value.trim() || '命令试跑';
-  const success = !saved?.failed;
   const output = saved?.output || '模拟试跑完成：演示页不执行真实 shell。';
-  showResultPopover({title: name, success, output, anchor, subtitle: '试跑 · 不计入历史'});
+  const truncated = output.length > 1200;
+  const shown = truncated ? output.slice(0, 1200) : output;
+  // 与原生一致：结果走原生弹窗（Detail 不能滚动，超 1200 字截断），按钮「关闭 / 复制输出」。
+  openSheet({
+    title: `试跑: ${name}`,
+    message: saved?.failed ? '退出码 1' : '退出码 0',
+    pre: truncated ? `${shown}\n…（输出过长，仅显示前 1200 字，完整内容用「复制输出」）` : shown,
+    buttons: [
+      {label: '关闭'},
+      {label: '复制输出', onClick: () => copyText(output)}
+    ]
+  });
 }
 
 /* ==========================================================================
@@ -863,7 +904,7 @@ function chooseGroupOption(value) {
   if (!input) return;
   input.value = value;
   closePopover();
-  markInspectorDirty();
+  syncInspectorDirty();
   updateInspectorHint();
   input.focus();
 }
@@ -918,9 +959,15 @@ function handleGroupAction(action, key) {
   }
   if (action === 'rename') {
     if (ungrouped) return;
-    state.renamingGroup = group;
     closePopover();
-    renderLibrary();
+    openSheet({
+      title: '重命名分组',
+      input: {value: group, placeholder: '分组名称', label: '分组名称'},
+      buttons: [
+        {label: '取消'},
+        {label: '保存', kind: 'primary', onClick: value => renameGroup(group, value)}
+      ]
+    });
     return;
   }
   if (action === 'delete') {
@@ -939,7 +986,7 @@ function handleGroupAction(action, key) {
         });
         state.hiddenGroups.delete(group);
         if (state.filter.kind === 'group' && state.filter.group === group) state.filter = {kind:'all', group:''};
-        state.renamingGroup = null;
+        markDirty();
         markDirty();
         ensureSelectedCommand();
         renderLibrary();
@@ -950,40 +997,70 @@ function handleGroupAction(action, key) {
   }
 }
 
+// renameGroup / newGroup 走原生 sheet 输入（与 Go 版 openSheet 同形）。
+function renameGroup(oldName, nextName) {
+  if (!nextName || nextName === oldName) return;
+  if (orderedGroups().includes(nextName)) {
+    showToast(`分组「${nextName}」已存在`);
+    return;
+  }
+  state.groupOrder = orderedGroups().map(group => group === oldName ? nextName : group);
+  state.commands.forEach(command => {
+    if (command.group === oldName) command.group = nextName;
+  });
+  if (state.hiddenGroups.has(oldName)) {
+    state.hiddenGroups.delete(oldName);
+    state.hiddenGroups.add(nextName);
+  }
+  if (state.filter.kind === 'group' && state.filter.group === oldName) state.filter.group = nextName;
+  markDirty();
+  showToast(`已重命名为「${nextName}」`);
+  renderLibrary();
+  renderPanelList();
+}
+
+function newGroup() {
+  openSheet({
+    title: '新建分组',
+    input: {value: '', placeholder: '分组名称', label: '分组名称'},
+    buttons: [
+      {label: '取消'},
+      {label: '新建', kind: 'primary', onClick: name => {
+        if (!name) return;
+        if (orderedGroups().includes(name)) {
+          showToast(`分组「${name}」已存在`);
+          return;
+        }
+        state.groupOrder = [...orderedGroups(), name];
+        markDirty();
+        state.route = 'commands';
+        state.filter = {kind:'group', group: name};
+        showToast(`已新建分组 ${name}`);
+        renderLibrary();
+        renderPanelList();
+      }}
+    ]
+  });
+}
+
 /* ==========================================================================
    9. 执行历史
    ========================================================================== */
 
-function historyRecords() {
-  const query = state.historyQuery.trim();
-  return state.records.filter(record => {
-    if (state.onlyFailed && record.success) return false;
-    if (query && !matchesName(record.name, query)) return false;
-    return true;
-  });
-}
-
-function historyDay(record) {
-  if (record.day) return record.day;
-  const match = String(record.time || '').match(/^(今天|昨天)/);
-  return match ? match[1] : '更早';
-}
-
 function historyItem(record) {
   const selected = record.id === state.selectedRecord;
   return `<button type="button" class="history-item${selected ? ' is-selected' : ''}" data-record-id="${record.id}" aria-current="${selected ? 'true' : 'false'}">
-    <i class="dot${record.success ? '' : ' failed'}"></i>
-    <span class="history-item-main"><span class="history-name">${highlightName(record.name, state.historyQuery)}</span><span class="history-time">${escapeHTML(record.time)}</span></span>
+    <span class="history-name">${escapeHTML(record.name)}</span>
     ${record.success ? '' : '<span class="fail-tag">失败</span>'}
+    <span class="history-time">${escapeHTML(record.time)}</span>
   </button>`;
 }
 
 function historyRouteMarkup() {
   return `<div class="route route-history is-active">
     <section class="history-list-pane">
-      <div class="history-head"><h2>执行历史</h2><button type="button" class="text-btn danger" data-action="clearHistory" ${state.records.length ? '' : 'disabled'}>清空</button></div>
-      <div class="list-search"><div class="searchbox">${SEARCH_SMALL_SVG}<input id="history-search" type="text" placeholder="搜索命令名称" aria-label="搜索执行历史" autocomplete="off" spellcheck="false" value="${escapeAttr(state.historyQuery)}"></div></div>
-      <label class="failed-toggle"><input type="checkbox" id="only-failed" ${state.onlyFailed ? 'checked' : ''}>仅失败</label>
+      <div class="history-head"><div class="history-head-main"><h2>执行历史</h2><span class="history-hint">最近 100 条 · 自动执行不计入</span></div><button type="button" class="text-btn danger" data-action="clearHistory" ${state.records.length ? '' : 'disabled'}>清空</button></div>
+      <div class="history-columns"><span>命令</span><span>时间</span></div>
       <div class="history-list" id="history-list"></div>
     </section>
     <article class="history-detail" id="history-detail"></article>
@@ -993,26 +1070,11 @@ function historyRouteMarkup() {
 function renderHistoryList() {
   const host = $('#history-list');
   if (!host) return;
-  const list = historyRecords();
-  if (!list.length) {
-    const title = state.records.length ? '没有匹配的记录' : '暂无执行记录';
-    const detail = state.records.length ? '试试其他名称，或清除筛选。' : '从命令面板执行一条命令后，记录会出现在这里。';
-    const action = state.records.length ? 'clearHistoryFilters' : 'togglePanel';
-    const label = state.records.length ? '清除筛选' : '呼出面板';
-    host.innerHTML = `<div class="list-empty"><strong>${title}</strong><span>${detail}</span><button type="button" data-action="${action}">${label}</button></div>`;
+  if (!state.records.length) {
+    host.innerHTML = `<div class="list-empty"><strong>暂无执行记录</strong><span>从命令面板执行一条命令后，记录会出现在这里。</span><button type="button" data-action="togglePanel">呼出面板</button></div>`;
     return;
   }
-  let previousDay = null;
-  let html = '';
-  for (const record of list) {
-    const day = historyDay(record);
-    if (day !== previousDay) {
-      html += `<div class="history-day">${escapeHTML(day)}</div>`;
-      previousDay = day;
-    }
-    html += historyItem(record);
-  }
-  host.innerHTML = html;
+  host.innerHTML = state.records.map(historyItem).join('');
 }
 
 function renderHistoryDetail() {
@@ -1053,11 +1115,6 @@ function rerunRecord() {
   state.records.unshift(next);
   state.records = state.records.slice(0, 100);
   state.selectedRecord = next.id;
-  if (state.onlyFailed && next.success) {
-    state.onlyFailed = false;
-    const checkbox = $('#only-failed');
-    if (checkbox) checkbox.checked = false;
-  }
   markDirty();
   ensureRecordSelection();
   renderHistoryList();
@@ -1076,10 +1133,10 @@ function switchMarkup(key, checked, label) {
 function settingsRouteMarkup() {
   const settings = state.settings;
   return `<div class="route route-settings is-active"><div class="settings-body">
-    <header class="settings-head"><h1>设置</h1><span class="version">1.9.0</span></header>
+    <header class="settings-head"><h1>设置</h1><span class="version">1.10.2</span></header>
 
     <section class="settings-section"><h3>呼出与输入</h3><div class="settings-card">
-      <div class="setting-row"><div class="setting-main"><div class="setting-name">全局快捷键</div><div class="setting-desc">在任何应用中打开或关闭命令面板。</div></div><div class="setting-actions"><button type="button" class="setting-btn mono" data-action="recordShortcut" aria-label="录制全局快捷键">${escapeHTML(settings.shortcut || '未设置')}</button><button type="button" class="setting-btn quiet" data-action="clearShortcut" ${settings.shortcut ? '' : 'disabled'}>清除</button></div></div>
+      <div class="setting-row"><div class="setting-main"><div class="setting-name">全局快捷键</div><div class="setting-desc">在任何应用中打开或关闭命令面板。</div></div><div class="setting-actions"><button type="button" class="setting-btn mono" data-action="recordShortcut" aria-label="录制全局快捷键">${escapeHTML(settings.shortcut || '未设置')}</button></div></div>
       <div class="setting-row"><div class="setting-main"><div class="setting-name">面板输入法</div><div class="setting-desc">打开时切换，关闭后恢复原输入法。</div></div><span class="setting-select"><select id="input-source" aria-label="面板输入法"><option value="不切换" ${settings.input === '不切换' ? 'selected' : ''}>不切换</option><option value="ABC" ${settings.input === 'ABC' ? 'selected' : ''}>ABC</option><option value="简体拼音" ${settings.input === '简体拼音' ? 'selected' : ''}>简体拼音</option></select>${CHEVRON_SVG}</span></div>
     </div></section>
 
@@ -1131,25 +1188,84 @@ function showResultPopover({title, success = true, output = '', anchor = null, s
   popover.style.top = top + 'px';
 }
 
-function openConfirm({title, message, confirmLabel, danger = false, onConfirm}) {
-  closePopover();
-  state.confirmAction = onConfirm || null;
-  const host = $('#modal-layer');
-  if (!host) return;
-  host.innerHTML = `<div class="modal-backdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-label="${escapeAttr(title)}"><h2>${escapeHTML(title)}</h2><p>${escapeHTML(message)}</p><div class="modal-actions"><button type="button" data-action="cancelConfirm">取消</button><button type="button" class="${danger ? 'danger-primary' : 'primary'}" data-action="confirmAction">${escapeHTML(confirmLabel || '确认')}</button></div></section></div>`;
-  requestAnimationFrame(() => host.querySelector('[data-action="confirmAction"]')?.focus());
+// 原生 sheet：贴着命令库窗口顶边下落，窗口其余部分保持原样（macOS sheet 不变暗）。
+function positionSheet() {
+  const sheet = $('#modal-layer .sheet');
+  if (!sheet) return;
+  const win = document.querySelector('#win-library .lib-window');
+  const rect = win?.getBoundingClientRect();
+  if (!rect) {
+    sheet.style.left = '50%';
+    sheet.style.top = '80px';
+    return;
+  }
+  sheet.style.left = Math.round(rect.left + rect.width / 2) + 'px';
+  sheet.style.top = Math.round(rect.top) + 'px';
 }
 
 function closeConfirm() {
   const host = $('#modal-layer');
   if (host) host.innerHTML = '';
-  state.confirmAction = null;
+  document.removeEventListener('keydown', sheetKeydown);
 }
 
-function runConfirm() {
-  const action = state.confirmAction;
-  closeConfirm();
-  action?.();
+function sheetKeydown(event) {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeConfirm();
+  }
+}
+
+// openSheet 是原型的「原生弹窗」通用外壳：标题 +（可选）说明、输入框、等宽正文 + 按钮行。
+function openSheet({title, message = '', pre = '', input = null, buttons = []}) {
+  closePopover();
+  const host = $('#modal-layer');
+  if (!host) return;
+  const field = input
+    ? `<input class="sheet-input" id="sheet-input" type="text" value="${escapeAttr(input.value || '')}" placeholder="${escapeAttr(input.placeholder || '')}" aria-label="${escapeAttr(input.label || title)}">`
+    : '';
+  const body = pre ? `<pre class="sheet-body">${escapeHTML(pre)}</pre>` : '';
+  host.innerHTML = `<div class="sheet-backdrop"><section class="sheet" role="dialog" aria-modal="true" aria-label="${escapeAttr(title)}">
+    <h2>${escapeHTML(title)}</h2>${message ? `<p>${escapeHTML(message)}</p>` : ''}${field}${body}
+    <div class="modal-actions">${buttons.map((button, index) => `<button type="button" data-sheet-index="${index}" class="${button.kind || ''}">${escapeHTML(button.label)}</button>`).join('')}</div>
+  </section></div>`;
+  positionSheet();
+  host.querySelectorAll('[data-sheet-index]').forEach(button => {
+    button.addEventListener('click', () => {
+      const config = buttons[Number(button.dataset.sheetIndex)];
+      const value = $('#sheet-input')?.value.trim() ?? '';
+      closeConfirm();
+      config?.onClick?.(value);
+    });
+  });
+  const inputEl = $('#sheet-input');
+  if (inputEl) {
+    requestAnimationFrame(() => {
+      inputEl.focus();
+      inputEl.select();
+    });
+    inputEl.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      host.querySelector('[data-sheet-index]:last-of-type')?.click();
+    });
+  } else {
+    requestAnimationFrame(() => host.querySelector('[data-sheet-index]:last-of-type')?.focus());
+  }
+  document.addEventListener('keydown', sheetKeydown);
+}
+
+// openConfirm 是 openSheet 的确认框简写：取消 + 破坏/主操作，与原生确认 sheet 同序。
+function openConfirm({title, message, confirmLabel, danger = false, onConfirm}) {
+  openSheet({
+    title,
+    message,
+    buttons: [
+      {label: '取消'},
+      {label: confirmLabel || '确认', kind: danger ? 'danger-primary' : 'primary', onClick: () => onConfirm?.()}
+    ]
+  });
 }
 
 /* ==========================================================================
@@ -1195,54 +1311,6 @@ function bindLibraryChrome() {
     });
   }
 
-  const renameInput = $('#group-rename-input');
-  if (renameInput) {
-    const oldName = renameInput.dataset.old || '';
-    const commit = () => {
-      if (state.renamingGroup === null) return;
-      state.renamingGroup = null;
-      const nextName = renameInput.value.trim();
-      if (!nextName || nextName === oldName) {
-        renderLibrary();
-        return;
-      }
-      if (orderedGroups().includes(nextName)) {
-        showToast(`分组「${nextName}」已存在`);
-        renderLibrary();
-        return;
-      }
-      state.groupOrder = orderedGroups().map(group => group === oldName ? nextName : group);
-      state.commands.forEach(command => {
-        if (command.group === oldName) command.group = nextName;
-      });
-      if (state.hiddenGroups.has(oldName)) {
-        state.hiddenGroups.delete(oldName);
-        state.hiddenGroups.add(nextName);
-      }
-      if (state.filter.kind === 'group' && state.filter.group === oldName) state.filter.group = nextName;
-      markDirty();
-      showToast(`已重命名为「${nextName}」`);
-      renderLibrary();
-    };
-    renameInput.addEventListener('keydown', event => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        commit();
-      }
-      if (event.key === 'Escape') {
-        state.renamingGroup = null;
-        renderLibrary();
-      }
-    });
-    renameInput.addEventListener('blur', () => {
-      if (state.renamingGroup !== null) commit();
-    });
-    requestAnimationFrame(() => {
-      renameInput.focus();
-      renameInput.select();
-    });
-  }
 }
 
 /* ==========================================================================
@@ -1264,7 +1332,6 @@ function handleRoute(element) {
   } else {
     state.route = route;
     state.creating = false;
-    state.renamingGroup = null;
     renderLibrary();
   }
   if (!insideLibrary) $('#library')?.scrollIntoView({behavior:'smooth', block:'start'});
@@ -1282,7 +1349,7 @@ function runAction(action, button) {
       resetDemo();
       return true;
     case 'newGroup':
-      showToast('新建分组示意：正式版本在侧栏输入名称后回车。');
+      newGroup();
       return true;
     case 'clearPanelSearch':
       clearPanelSearch();
@@ -1293,30 +1360,17 @@ function runAction(action, button) {
       renderCommandList();
       $('#command-search')?.focus();
       return true;
-    case 'clearHistoryFilters': {
-      state.historyQuery = '';
-      state.onlyFailed = false;
-      if ($('#history-search')) $('#history-search').value = '';
-      if ($('#only-failed')) $('#only-failed').checked = false;
-      ensureRecordSelection();
-      renderHistoryList();
-      renderHistoryDetail();
-      return true;
-    }
     case 'toggleGroupMenu':
       toggleGroupMenu();
-      return true;
-    case 'directory':
-      showToast('目录选择示意：正式版本打开 macOS 目录选择器；演示页可直接填写路径。');
       return true;
     case 'dryRunInspector':
       dryRunInspector(button);
       return true;
-    case 'duplicateCommand':
-      duplicateCommand();
+    case 'revertInspector':
+      revertInspector();
       return true;
-    case 'cancelInspector':
-      cancelInspector();
+    case 'deleteInspector':
+      deleteInspector();
       return true;
     case 'saveInspector':
       saveInspector();
@@ -1361,12 +1415,6 @@ function runAction(action, button) {
       renderLibrary();
       return true;
     }
-    case 'cancelConfirm':
-      closeConfirm();
-      return true;
-    case 'confirmAction':
-      runConfirm();
-      return true;
     case 'closePopover':
       closePopover();
       return true;
@@ -1377,12 +1425,6 @@ function runAction(action, button) {
     }
     case 'recordShortcut':
       showToast('快捷键录制示意：正式版本使用原生录制控件。');
-      return true;
-    case 'clearShortcut':
-      state.settings.shortcut = '';
-      markDirty();
-      renderLibrary();
-      showToast('已清除示例快捷键');
       return true;
     case 'exportConfig':
       showToast('导出示意：正式版本选择位置保存 JSON 配置。');
@@ -1408,6 +1450,7 @@ function resetDemo() {
   state.commands = clone(seedCommands);
   state.records = clone(seedRecords);
   state.groupOrder = [...seedGroupOrder];
+  state.saved = {commands: clone(state.commands), groupOrder: [...state.groupOrder]};
   state.hiddenGroups = new Set();
   state.hideUngrouped = false;
   state.route = 'commands';
@@ -1415,11 +1458,8 @@ function resetDemo() {
   state.selectedId = 1;
   state.creating = false;
   state.query = '';
-  state.renamingGroup = null;
   state.panelQuery = '';
   state.panelActive = 0;
-  state.historyQuery = '';
-  state.onlyFailed = false;
   state.selectedRecord = 101;
   state.listWidth = 360;
   state.settings = {...seedSettings};
@@ -1443,10 +1483,6 @@ function findPanelCommand(id) {
 
 document.addEventListener('click', event => {
   const target = event.target;
-  if (target.classList?.contains('modal-backdrop')) {
-    closeConfirm();
-    return;
-  }
   if (!target.closest?.('#popover-layer') && !target.closest?.('#inspector-group-combo')) {
     closePopover();
   }
@@ -1468,7 +1504,7 @@ document.addEventListener('click', event => {
   if (inspectorToggle) {
     const next = inspectorToggle.getAttribute('aria-checked') !== 'true';
     inspectorToggle.setAttribute('aria-checked', next ? 'true' : 'false');
-    markInspectorDirty();
+    syncInspectorDirty();
     updateInspectorHint();
     return;
   }
@@ -1547,7 +1583,7 @@ document.addEventListener('compositionend', event => {
 });
 
 function handleInput(target) {
-  if (target.closest?.('#inspector-form')) markInspectorDirty();
+  if (target.closest?.('#inspector-form')) syncInspectorDirty();
   if (target.id === 'palette-search') {
     state.panelQuery = target.value;
     state.panelActive = 0;
@@ -1557,13 +1593,6 @@ function handleInput(target) {
   if (target.id === 'command-search') {
     state.query = target.value;
     renderCommandList();
-    return;
-  }
-  if (target.id === 'history-search') {
-    state.historyQuery = target.value;
-    ensureRecordSelection();
-    renderHistoryList();
-    renderHistoryDetail();
     return;
   }
   if (target.matches?.('#inspector-group-combo input[name="group"]')) {
@@ -1584,12 +1613,6 @@ document.addEventListener('change', event => {
     state.settings.input = event.target.value;
     markDirty();
     return;
-  }
-  if (event.target.id === 'only-failed') {
-    state.onlyFailed = event.target.checked;
-    ensureRecordSelection();
-    renderHistoryList();
-    renderHistoryDetail();
   }
 });
 

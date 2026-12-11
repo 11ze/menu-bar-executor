@@ -1,0 +1,12 @@
+{
+  "name": "MenuBarExecutor",
+  "identifier": "com.wangze.menu-bar-executor",
+  "version": "1.10.2",
+  "out": "build",
+  "macos": {
+    "minimumSystemVersion": "14.0",
+    "infoPlist": {
+      "LSUIElement": true
+    }
+  }
+}
