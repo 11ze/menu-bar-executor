@@ -63,14 +63,19 @@ go test ./...
 
 ## 发布
 
-推一个 `v*` tag 就自动出包：`.github/workflows/release.yml` 在 macOS runner 上构建两个架构、逐个验架构与签名，把 zip 挂到同名 Release 上。
+```bash
+./scripts/release.sh        # 自动定版本，回车接受
+```
 
-1. 改版本号：`app/mygo.json` 的 `version` 和 `app/update.go` 的 `appVersion`（`app/version_test.go` 钉住两者一致）。
-2. 打 tag 并推送：`git tag -a v<版本> -m "v<版本>" && git push origin v<版本>`。workflow 先跑 `./scripts/check-version.sh --require-tag` 和 `go vet`/`go test`，版本与 tag 不一致或测试不过就不出包。
-3. 出包：`MenuBarExecutor-<版本>-arm64.zip` 与 `-amd64.zip`，每个都过 `lipo` 验架构、`codesign --verify --deep --strict` 验签名，解压后再验一遍。
-4. 发布：资产挂到同名 Release，默认建成 **draft**——去 Releases 页点 Publish 才对外可见（draft 对应用内的更新检查不可见）。Release 已存在时覆盖资产。要对旧 tag 重跑，用 Actions 里的 `Release` → Run workflow 填 tag。
+一条命令做完：改 `app/mygo.json` 与 `app/update.go` 的版本号 → 跑 `./scripts/check.sh` → 重出 `assets/demo.gif` → 提交 → 打 `v<版本>` tag → 推送 main 与 tag。推送触发 `.github/workflows/release.yml`，在 macOS runner 上出 `MenuBarExecutor-<版本>-arm64.zip` 与 `-amd64.zip`，每个都过 `lipo` 验架构、`codesign --verify --deep --strict` 验签名，解压后再验一遍，然后挂到同名 Release。
 
-签名仍是 adhoc（没有公证），首次打开要走系统设置的「隐私与安全性」放行。只想在本机出包（不上传）就用 `./scripts/package.sh`。
+Release 默认建成 **draft**——去 Releases 页点 Publish 才对外可见（draft 对应用内的更新检查不可见）。要对旧 tag 重跑，用 Actions 里的 `Release` → Run workflow 填 tag。
+
+版本号按提交自动定，三条按顺序判：有破坏性变更（标题写成 `type!:` / `type(scope)!:`，或正文里有 `BREAKING CHANGE:`）就加主版本（`1.10.2` → `2.0.0`）；否则有 `feat` 就加次版本（→ `1.11.0`）；再否则加修订号（→ `1.10.3`）。结论先打印出来问一句，回车接受。
+
+拆开用：`--no-push` 只做到本地提交与 tag，`--dry-run` 只打印计划，`--skip-demo` 不重出动图，`--patch` / `--minor` / `--major` 手动覆盖判定，`./scripts/release.sh 1.11.0` 直接指定版本。只想在本机出包（不上传）用 `./scripts/package.sh`。
+
+签名仍是 adhoc（没有公证），首次打开要走系统设置的「隐私与安全性」放行。
 
 ## 许可证
 
