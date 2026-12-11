@@ -487,8 +487,11 @@ func (a *app) row(it palette.Item, r ui.ListRow) {
 		}
 		return row
 	})).OnHover(func(in bool) { hovered.Set(in) }).Children(func() {
-		// 旧版面板的行就是一个 Button：鼠标单击名字区域立即执行（不是先选中再回车）。
-		ui.Row().Style(s.Of(s.Grow(1))).OnClick(func() { a.execute(cmd) }).Children(func() {
+		// 点击要挂在整行（列表的行节点）上，不能只挂名字那一层：名字文字只有
+		// 十几点高，行本身 36 点高、左右还有内边距，点在留白处只会选中这一行
+		// 而不会执行，表现就是「点了没反应」。
+		r.Element().OnClick(func() { a.execute(cmd) })
+		ui.Row().Style(s.Of(s.Grow(1))).Children(func() {
 			a.nameRuns(cmd.Name, r.Selected())
 		})
 		ui.Row().Style(s.Of(s.Align(s.Center))).Children(func() {
