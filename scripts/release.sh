@@ -90,7 +90,7 @@ bump() {
 step "预检"
 
 branch=$(git rev-parse --abbrev-ref HEAD)
-[ "$branch" = "main" ] || die "当前分支是 $branch，发版只在 main 上做。"
+[ "$branch" = "main" ] || die "当前分支是 ${branch}，发版只在 main 上做。"
 
 dirty=$(git status --porcelain --untracked-files=no)
 [ -z "$dirty" ] || die "有未提交的改动，先提交或 stash：
@@ -123,7 +123,7 @@ fi
 cur_json=$(json_version)
 cur_go=$(go_version)
 [ -n "$cur_json" ] || die "读不到 app/mygo.json 的 version。"
-[ "$cur_json" = "$cur_go" ] || die "版本号已经漂移：mygo.json 是 $cur_json，update.go 是 $cur_go。先对齐再发版。"
+[ "$cur_json" = "$cur_go" ] || die "版本号已经漂移：mygo.json 是 ${cur_json}，update.go 是 ${cur_go}。先对齐再发版。"
 echo "    当前版本 $cur_json"
 
 if [ -z "$version" ]; then
@@ -170,19 +170,19 @@ if [ -z "$version" ]; then
 	fi
 fi
 
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "版本号格式不对：$version（要 X.Y.Z）"
-version_lt "$cur_json" "$version" || die "新版本 $version 没有高于当前 $cur_json。"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "版本号格式不对：${version}（要 X.Y.Z）"
+version_lt "$cur_json" "$version" || die "新版本 ${version} 没有高于当前 ${cur_json}。"
 
 if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-	die "本地已有 tag v$version。"
+	die "本地已有 tag v${version}。"
 fi
 if [ "$dry_run" = 0 ] && git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
-	die "远程已有 tag v$version。"
+	die "远程已有 tag v${version}。"
 fi
 
 if [ "$demo" = 1 ]; then
 	for bin in ffmpeg ffprobe; do
-		command -v "$bin" >/dev/null 2>&1 || die "没有 $bin（brew install ffmpeg），或者加 --skip-demo。"
+		command -v "$bin" >/dev/null 2>&1 || die "没有 ${bin}（brew install ffmpeg），或者加 --skip-demo。"
 	done
 fi
 
@@ -212,8 +212,8 @@ sed -i '' -E "s/(^[[:space:]]*appVersion[[:space:]]*=[[:space:]]*\")[^\"]*(\")/\
 
 got_json=$(json_version)
 got_go=$(go_version)
-[ "$got_json" = "$version" ] || die "app/mygo.json 没改成 $version（读到 $got_json）。"
-[ "$got_go" = "$version" ] || die "app/update.go 没改成 $version（读到 $got_go）。"
+[ "$got_json" = "$version" ] || die "app/mygo.json 没改成 ${version}（读到 ${got_json}）。"
+[ "$got_go" = "$version" ] || die "app/update.go 没改成 ${version}（读到 ${got_go}）。"
 echo "    mygo.json 与 update.go 都是 $version"
 
 # ---- 校验与演示 ----

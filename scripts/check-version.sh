@@ -26,12 +26,12 @@ if [ -z "$tag" ]; then
 		echo "找不到 tag：需要完整历史（actions/checkout 的 fetch-depth: 0）" >&2
 		exit 1
 	fi
-	echo "没有 tag，跳过版本校验（mygo.json 是 $version）" >&2
+	echo "没有 tag，跳过版本校验（mygo.json 是 ${version}）" >&2
 	exit 0
 fi
 
 if [ "v$version" != "$tag" ]; then
-	echo "版本漂移：app/mygo.json 是 $version，最近 tag 是 $tag" >&2
+	echo "版本漂移：app/mygo.json 是 ${version}，最近 tag 是 $tag" >&2
 	echo "发版时把 app/mygo.json 与 app/update.go 的 appVersion 一起改，并与新 tag 同一次推送。" >&2
 	exit 1
 fi

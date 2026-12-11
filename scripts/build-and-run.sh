@@ -196,10 +196,10 @@ fi
 
 for _ in 1 2 3; do
   if send_mode; then
-    echo "完成：$TARGET（$MODE）"
+    echo "完成：${TARGET}（${MODE}）"
     exit 0
   fi
   sleep 0.2
 done
 
-echo "完成：$TARGET（应用已启动，但 $MODE 没送到，请手动打开）" >&2
+echo "完成：${TARGET}（应用已启动，但 $MODE 没送到，请手动打开）" >&2

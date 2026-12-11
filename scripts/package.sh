@@ -50,11 +50,12 @@ machine() {
 dist=${MBE_DIST_DIR:-$root/dist}
 mkdir -p "$dist"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2154  # status 在 trap 字符串里赋值，shellcheck 看不到
+trap 'status=$?; rm -rf "$work"; exit "$status"' EXIT
 
 for arch in "${archs[@]}"; do
 	machine_arch=$(machine "$arch")
-	echo "==> 构建 darwin/$arch（$machine_arch）"
+	echo "==> 构建 darwin/${arch}（${machine_arch}）"
 	(cd "$app_dir" && "$mygo" build -skip-dmg -platform "darwin/$arch" -o "$work/$arch" >/dev/null)
 	app="$work/$arch/darwin-$arch/MenuBarExecutor.app"
 	if [ ! -d "$app" ]; then
@@ -64,7 +65,7 @@ for arch in "${archs[@]}"; do
 
 	got=$(lipo -archs "$app/Contents/MacOS/MenuBarExecutor")
 	if [ "$got" != "$machine_arch" ]; then
-		echo "架构不符：期望 $machine_arch，产物是 $got" >&2
+		echo "架构不符：期望 ${machine_arch}，产物是 $got" >&2
 		exit 1
 	fi
 	codesign --verify --deep --strict "$app"
@@ -80,7 +81,7 @@ for arch in "${archs[@]}"; do
 	codesign --verify --deep --strict "$unpacked/MenuBarExecutor.app"
 	got=$(lipo -archs "$unpacked/MenuBarExecutor.app/Contents/MacOS/MenuBarExecutor")
 	if [ "$got" != "$machine_arch" ]; then
-		echo "解压后架构不符：期望 $machine_arch，实际 $got" >&2
+		echo "解压后架构不符：期望 ${machine_arch}，实际 $got" >&2
 		exit 1
 	fi
 	printf '    %s  %s  (%s)\n' "$(basename "$zip")" "$(du -h "$zip" | cut -f1)" "$got"

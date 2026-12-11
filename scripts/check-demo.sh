@@ -23,13 +23,14 @@ if [ ! -f "$expected" ]; then
 fi
 for bin in ffmpeg ffprobe; do
 	if ! command -v "$bin" >/dev/null 2>&1; then
-		echo "没有 $bin。先安装：brew install ffmpeg" >&2
+		echo "没有 ${bin}。先安装：brew install ffmpeg" >&2
 		exit 1
 	fi
 done
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2154  # status 在 trap 字符串里赋值，shellcheck 看不到
+trap 'status=$?; rm -rf "$work"; exit "$status"' EXIT
 actual=$work/demo.gif
 
 echo "==> 渲染演示（输出到临时目录，不动仓库文件）"
@@ -41,7 +42,7 @@ if ! MBE_DEMO_OUT="$work/demo.mp4" MBE_DEMO_GIF="$actual" \
 fi
 
 if cmp -s "$expected" "$actual"; then
-	echo "一致：$expected（$(wc -c <"$expected" | tr -d ' ') 字节）"
+	echo "一致：${expected}（$(wc -c <"$expected" | tr -d ' ') 字节）"
 	exit 0
 fi
 

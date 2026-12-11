@@ -220,3 +220,53 @@ func TestCheckScriptIsSingleEntry(t *testing.T) {
 		t.Error("ci.yml 里又手写了一遍 vet/test，改成只调 scripts/check.sh")
 	}
 }
+
+// TestShellVarsBeforeCJKUseBraces 拦住 $var 紧跟全角字符的写法。
+// macOS 自带的 bash 3.2 在 UTF-8 locale 下会把全角字符的首字节并进变量名，
+// "$arch（" 于是成了未定义变量，脚本以 127 退出。本地 shell 常是 C locale，
+// 看不出这个错，CI 上必炸。
+func TestShellVarsBeforeCJKUseBraces(t *testing.T) {
+	bad := regexp.MustCompile(`\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]`)
+	scanned := 0
+	for _, path := range repoFiles(t) {
+		switch filepath.Ext(path) {
+		case ".sh", ".yml", ".yaml":
+		default:
+			continue
+		}
+		scanned++
+		for i, line := range strings.Split(readRepo(t, path), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			if hit := bad.FindString(line); hit != "" {
+				t.Errorf("%s:%d 的 %q 后面紧跟全角字符；变量名要包成 ${...} 再跟全角字符", filepath.ToSlash(path), i+1, hit)
+			}
+		}
+	}
+	if scanned == 0 {
+		t.Fatal("没扫到任何 shell 或 workflow 文件，扫描规则失效了")
+	}
+}
+
+// TestExitTrapKeepsStatus 要求 EXIT trap 把退出码原样带出去。
+// bash 3.2 里 trap 'rm -rf "$work"' EXIT 会把退出码改写成 0，于是脚本中途
+// 崩掉、CI 的 Package 步骤没出包却判成功，直到下一步才发现。
+func TestExitTrapKeepsStatus(t *testing.T) {
+	for _, path := range repoFiles(t) {
+		if filepath.Ext(path) != ".sh" {
+			continue
+		}
+		for i, line := range strings.Split(readRepo(t, path), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			if !strings.Contains(line, "trap") || !strings.Contains(line, "EXIT") {
+				continue
+			}
+			if !strings.Contains(line, "$?") {
+				t.Errorf("%s:%d 的 EXIT trap 没保留退出码，失败会被吞成 0：%s", filepath.ToSlash(path), i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}
