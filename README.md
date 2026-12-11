@@ -22,11 +22,17 @@ macOS 14.0+ · Go + mygo
 ./scripts/render-demo.sh --gif   # 再转成 assets/demo.gif（1280×712，25fps，约 0.7 MB）
 ```
 
-改了界面就重跑 `--gif`，提交更新后的 `assets/demo.gif`，动图跟着源码走。`MBE_DEMO_OUT` 换 mp4 输出位置，`MBE_DEMO_GIF` 换 GIF 输出位置。mp4 是中间产物，不入库。
+改了界面就重跑 `--gif`，提交更新后的 `assets/demo.gif`，动图跟着源码走。`MBE_DEMO_OUT` 换 mp4 输出位置，`MBE_DEMO_GIF` 换 GIF 输出位置。mp4 是中间产物，不入库。渲染是确定性的，所以提交前可以直接比对：
+
+```bash
+./scripts/check-demo.sh   # 渲染到临时目录，和 assets/demo.gif 做字节比对，不改仓库文件
+```
+
+对不上说明动图过期了，重跑一次 `--gif` 再提交。
 
 ## 安装
 
-1. 从 [Releases](https://github.com/11ze/menu-bar-executor/releases/latest) 下载并解压，将 `MenuBarExecutor.app` 拖入应用程序文件夹。
+1. 从 [Releases](https://github.com/11ze/menu-bar-executor/releases/latest) 按芯片下载并解压：Apple Silicon 用 `MenuBarExecutor-<版本>-arm64.zip`，Intel 用 `MenuBarExecutor-<版本>-amd64.zip`（芯片型号看「关于本机」）。把 `MenuBarExecutor.app` 拖入应用程序文件夹。
 2. 打开应用。若被系统拦截，在系统设置的“隐私与安全性”中允许打开。
 
 ## 从源码构建
@@ -57,12 +63,14 @@ go test ./...
 
 ## 发布
 
-目前只在本机构建，不上传：
+推一个 `v*` tag 就自动出包：`.github/workflows/release.yml` 在 macOS runner 上构建两个架构、逐个验架构与签名，把 zip 挂到同名 Release 上。
 
-```bash
-cd app
-mygo build -o /tmp/mbe-build
-```
+1. 改版本号：`app/mygo.json` 的 `version` 和 `app/update.go` 的 `appVersion`（`app/version_test.go` 钉住两者一致）。
+2. 打 tag 并推送：`git tag -a v<版本> -m "v<版本>" && git push origin v<版本>`。workflow 先跑 `./scripts/check-version.sh --require-tag` 和 `go vet`/`go test`，版本与 tag 不一致或测试不过就不出包。
+3. 出包：`MenuBarExecutor-<版本>-arm64.zip` 与 `-amd64.zip`，每个都过 `lipo` 验架构、`codesign --verify --deep --strict` 验签名，解压后再验一遍。
+4. 发布：资产挂到同名 Release，默认建成 **draft**——去 Releases 页点 Publish 才对外可见（draft 对应用内的更新检查不可见）。Release 已存在时覆盖资产。要对旧 tag 重跑，用 Actions 里的 `Release` → Run workflow 填 tag。
+
+签名仍是 adhoc（没有公证），首次打开要走系统设置的「隐私与安全性」放行。只想在本机出包（不上传）就用 `./scripts/package.sh`。
 
 ## 许可证
 
