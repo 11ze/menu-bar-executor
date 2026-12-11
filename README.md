@@ -23,10 +23,10 @@
 
 ## 从源码构建
 
-需要 Go 1.27.3（`app/go.mod` 固定）和 [mygo](https://github.com/egoist/mygo) v1.0.0-beta.10。
+需要 Go 1.27.3（`app/go.mod` 固定）和 [mygo](https://github.com/egoist/mygo) v1.0.0-beta.11。
 
 ```bash
-go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.10
+go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.11
 git clone https://github.com/11ze/menu-bar-executor.git
 cd menu-bar-executor
 ./scripts/build-and-run.sh          # 构建、装进 ~/Applications 并启动
