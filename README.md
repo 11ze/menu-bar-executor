@@ -1,25 +1,53 @@
 # MenuBarExecutor
 
-把常用 Shell 命令放进 macOS 菜单栏。按快捷键打开面板，输入名称，回车执行。
+把常用 Shell 命令放进 macOS 菜单栏。按快捷键呼出，搜名字回车执行。
 
-[下载](https://github.com/11ze/menu-bar-executor/releases/latest)
-
-- 按名称搜索命令，支持键盘导航与 `⌘1` 至 `⌘9` 执行。
-- 打开面板时自动执行指定命令，行内查看与复制结果。
-- 命令分组、工作目录、执行历史与 JSON 配置导入导出。
-- 原生深浅色界面，可调整并保存面板尺寸。
+[下载最新版](https://github.com/11ze/menu-bar-executor/releases/latest)
 
 ## 演示
 
 ![面板演示](assets/demo.gif)
 
-动图由 `./scripts/render-demo.sh --gif` 重出。提交前跑 `./scripts/check-demo.sh` 做字节比对，对不上说明动图过期。
+## 能做什么
+
+- 搜名字，上下键选，`⌘1` 到 `⌘9` 直接执行前九项。
+- 面板打开时可自动跑一条指定命令，结果行内查看和复制。
+- 命令分组、工作目录、执行历史。
+- 配置导入导出 JSON。
+- 跟随系统深浅色，面板尺寸拖动后记住。
 
 ## 安装
 
-需要 macOS 14.0+。从 [Releases](https://github.com/11ze/menu-bar-executor/releases/latest) 按芯片下载：Apple Silicon 用 arm64 包，Intel 用 amd64 包。解压后把 `MenuBarExecutor.app` 拖进应用程序文件夹。
+需要 macOS 14.0 或更新。
 
-签名是 adhoc，没有公证。首次打开若被拦截，去系统设置的「隐私与安全性」放行。
+1. 从 [Releases](https://github.com/11ze/menu-bar-executor/releases/latest) 下载对应芯片的包：Apple Silicon 选 `arm64`，Intel 选 `amd64`。
+2. 解压，把 `MenuBarExecutor.app` 拖进「应用程序」。
+3. 签名是 adhoc，没有公证，首次打开会被系统拦下。到「系统设置 › 隐私与安全性」点「仍要打开」。
+
+装好只在菜单栏显示图标，不进 Dock。
+
+## 先录一个呼出键
+
+程序没有默认呼出键，不录面板打不开。
+
+右键菜单栏图标 › 设置 ›「呼出与输入」›「全局快捷键」，按下组合键。
+
+左键点图标呼出面板，右键弹菜单：
+
+| 菜单项 | 菜单里的键 |
+| --- | --- |
+| 设置 | `⌘,` |
+| 执行历史 | `⌘H` |
+| 检查更新 | 无 |
+| 退出 | `⌘Q` |
+
+这几个键只在菜单打开时有效，呼出面板用你录的那个。
+
+启动 2 秒后查一次更新，24 小时内不重复。有新版发通知，点开下载页，可在设置里关掉。
+
+## 配置与卸载
+
+`~/.config/menu-bar-executor/` 下有 `settings.json`、`history.json`、`shortcut.json`，分别存设置与命令库、历史、呼出键。删掉这个目录就回到初始状态，卸载是先删应用再删它。
 
 ## 从源码构建
 
@@ -33,23 +61,9 @@ cd menu-bar-executor
 ./scripts/build-and-run.sh --panel  # 启动后直接打开命令面板
 ```
 
-脚本会先结束正在运行的实例，未保存的编辑会丢失。
+脚本会结束在跑的实例，未保存的编辑会丢失。只构建不安装用 `cd app && mygo build -o /tmp/mbe-build`，本机出 zip 用 `./scripts/package.sh`。
 
-只构建不安装用 `cd app && mygo build -o /tmp/mbe-build`。校验跑 `./scripts/check.sh`，它跑 gofmt、`go vet` 和全部测试。
-
-## 发布
-
-```bash
-./scripts/release.sh        # 自动定版本，回车接受
-```
-
-一条命令做完：定版本号、改 `app/mygo.json` 与 `app/update.go`、跑 `./scripts/check.sh`、重出 `assets/demo.gif`、提交、打 `v<版本>` tag、推送 main 与 tag。
-
-推送触发 `.github/workflows/release.yml`，出 arm64 与 amd64 两个 zip，各自验架构与签名，然后建成同名 Release，建好即对外可见。要对旧 tag 重跑，用 Actions 里的 `Release` 再填 tag。
-
-版本号按提交自动判，三条按顺序：有破坏性变更就加主版本（`1.10.2` 到 `2.0.0`），否则有 `feat` 加次版本（到 `1.11.0`），再否则加修订号（到 `1.10.3`）。破坏性变更指标题写成 `type!:` 或 `type(scope)!:`，或正文里有 `BREAKING CHANGE:`。
-
-拆开用：`--no-push` 只到本地提交与 tag，`--dry-run` 只打印计划，`--skip-demo` 不重出动图，`--patch` / `--minor` / `--major` 手动覆盖判定，`./scripts/release.sh 1.11.0` 直接指定版本。只想在本机出包用 `./scripts/package.sh`。
+改动后跑 `./scripts/check.sh`，CI 跑同一条。
 
 ## 许可证
 

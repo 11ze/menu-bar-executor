@@ -3,6 +3,8 @@ name: Release
 # 推一个 v* tag 就出包并发布：构建 arm64 与 amd64 两个 zip，逐个验架构与签名，
 # 然后建成同名 Release，直接对外可见。推 tag 即发布，没有回头路，动手前先用
 # ./scripts/release.sh --dry-run 看清计划。
+#
+# 要对已存在的 tag 重出资产，用 Actions 里的这个 workflow 手动运行并填 tag。
 
 on:
   push:

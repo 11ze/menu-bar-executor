@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -268,5 +269,83 @@ func TestExitTrapKeepsStatus(t *testing.T) {
 				t.Errorf("%s:%d 的 EXIT trap 没保留退出码，失败会被吞成 0：%s", filepath.ToSlash(path), i+1, strings.TrimSpace(line))
 			}
 		}
+	}
+}
+
+// TestMinimumMacOSVersionConsistent 保证文档里写的 macOS 版本与本机部署清单一致。
+// 升最低系统要求只改 app/mygo.json，README 里的「macOS 14.0+」会静默说过期的话。
+func TestMinimumMacOSVersionConsistent(t *testing.T) {
+	var manifest struct {
+		MacOS struct {
+			MinimumSystemVersion string `json:"minimumSystemVersion"`
+		} `json:"macos"`
+	}
+	if err := json.Unmarshal([]byte(readRepo(t, filepath.Join("app", "mygo.json"))), &manifest); err != nil {
+		t.Fatalf("解析 app/mygo.json 失败：%v", err)
+	}
+	want := manifest.MacOS.MinimumSystemVersion
+	if want == "" {
+		t.Fatal("app/mygo.json 里没有 macos.minimumSystemVersion")
+	}
+	re := regexp.MustCompile(`macOS\s+(\d+\.\d+)`)
+	checked := 0
+	for _, path := range repoFiles(t) {
+		if filepath.Ext(path) != ".md" {
+			continue
+		}
+		for _, m := range re.FindAllStringSubmatch(readRepo(t, path), -1) {
+			checked++
+			if m[1] != want {
+				t.Errorf("%s 写的是 macOS %s，mygo.json 里是 %s", filepath.ToSlash(path), m[1], want)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Log("文档里没有写具体 macOS 版本（推荐这样，数字只在 mygo.json 里）")
+	}
+}
+
+// TestBacktickedPathsExist 保证文档里反引号写的仓库路径真实存在。
+// 文档删到只剩指针之后，指针指向不存在的东西就等于没写。
+func TestBacktickedPathsExist(t *testing.T) {
+	codeRe := regexp.MustCompile("`([^`\n]+)`")
+	prefixes := []string{"./", "app/", "assets/", ".github/"}
+	checked := 0
+	for _, path := range repoFiles(t) {
+		if filepath.Ext(path) != ".md" {
+			continue
+		}
+		dir := filepath.Dir(path)
+		for _, m := range codeRe.FindAllStringSubmatch(readRepo(t, path), -1) {
+			fields := strings.Fields(m[1])
+			if len(fields) == 0 {
+				continue
+			}
+			tok := fields[0]
+			ok := false
+			for _, p := range prefixes {
+				if strings.HasPrefix(tok, p) {
+					ok = true
+				}
+			}
+			// 带占位符或通配的路径没法静态检查，跳过。
+			if !ok || strings.ContainsAny(tok, "<>*$~") {
+				continue
+			}
+			checked++
+			found := false
+			for _, base := range []string{repoRoot, filepath.Join(repoRoot, dir)} {
+				if _, err := os.Stat(filepath.Join(base, tok)); err == nil {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s 里的 `%s` 指向不存在的路径", filepath.ToSlash(path), tok)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("文档里没扫到反引号路径，扫描规则大概失效了")
 	}
 }
