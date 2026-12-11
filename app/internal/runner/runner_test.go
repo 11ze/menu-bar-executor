@@ -198,6 +198,32 @@ func TestTimeoutCallsCompletionOnce(t *testing.T) {
 	}
 }
 
+// TestChildRunsInOwnSession 校验命令跑在自己的会话里。只开新进程组（Setpgid）时，
+// 在终端里跑测试或从终端启动应用，交互 shell 会向控制终端抢前台，被 SIGTTOU 停住，
+// 命令一直不执行，用户只看到「命令执行超时」。独立会话没有控制终端，shell 不会被停。
+func TestChildRunsInOwnSession(t *testing.T) {
+	h := Run(Command{Command: "sleep 30", Timeout: 10 * time.Second}, func(Outcome) {})
+	defer h.Cancel()
+	if h.cmd.Process == nil {
+		t.Fatal("command did not start")
+	}
+	pid := h.cmd.Process.Pid
+	own, err := syscall.Getsid(0)
+	if err != nil {
+		t.Fatalf("getsid self: %v", err)
+	}
+	sid, err := syscall.Getsid(pid)
+	if err != nil {
+		t.Fatalf("getsid child: %v", err)
+	}
+	if sid == own {
+		t.Fatalf("命令和测试进程同在会话 %d：有控制终端时会被 SIGTTOU 停住", sid)
+	}
+	if sid != pid {
+		t.Fatalf("会话 ID %d 不是命令自己的 pid %d", sid, pid)
+	}
+}
+
 // TestLoginEnvironmentTimeout 校验抓 login shell 环境超时后放弃（返回 nil，
 // 由 LoginEnvironment 回落到 os.Environ），而不是把首次「直接执行」永久挂住。
 func TestLoginEnvironmentTimeout(t *testing.T) {

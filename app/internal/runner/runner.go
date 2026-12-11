@@ -262,7 +262,11 @@ func Run(c Command, completion func(Outcome)) *Handle {
 	cmd.Stdout = buf
 	cmd.Stderr = buf
 	cmd.WaitDelay = outputWaitDelay
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// 新会话而不是只开新进程组：`-i` 的交互 shell 会向控制终端要前台，
+	// 而新进程组已不是终端的前台组，zsh 一收 SIGTTOU 就被停住，命令永远不跑
+	// （表现为「执行超时」）。setsid 之后没有控制终端，交互 shell 不再抢前台；
+	// 它同时是会话组长和进程组长，killGroup 的 kill(-pid) 照样能清干净子孙进程。
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if directEnv != nil {
 		cmd.Env = envSlice(directEnv)
 	}
