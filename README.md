@@ -11,7 +11,7 @@
 ## 能做什么
 
 - 搜名字，上下键选，`⌘1` 到 `⌘9` 直接执行前九项。
-- 面板打开时可自动跑一条指定命令，结果行内查看和复制。
+- 面板打开时可自动跑一条指定命令，结果在行内查看和复制。
 - 命令分组、工作目录、执行历史。
 - 配置导入导出 JSON。
 - 跟随系统深浅色，面板尺寸拖动后记住。
@@ -47,7 +47,7 @@
 
 ## 配置与卸载
 
-`~/.config/menu-bar-executor/` 下有 `settings.json`、`history.json`、`shortcut.json`，分别存设置与命令库、历史、呼出键。删掉这个目录就回到初始状态，卸载是先删应用再删它。
+`~/.config/menu-bar-executor/` 下有三个文件：`settings.json` 存设置与命令库，`history.json` 存历史，`shortcut.json` 存呼出键。删掉这个目录就回到初始状态。卸载先删应用，再删这个目录。
 
 ## 从源码构建
 
@@ -61,7 +61,7 @@ cd menu-bar-executor
 ./scripts/build-and-run.sh --panel  # 启动后直接打开命令面板
 ```
 
-脚本会结束在跑的实例，未保存的编辑会丢失。只构建不安装用 `cd app && mygo build -o /tmp/mbe-build`，本机出 zip 用 `./scripts/package.sh`。
+脚本会结束在跑的实例，未保存的编辑会丢失。只构建不安装，用 `cd app && mygo build -o /tmp/mbe-build`。本机出 zip，用 `./scripts/package.sh`。
 
 改动后跑 `./scripts/check.sh`，CI 跑同一条。
 

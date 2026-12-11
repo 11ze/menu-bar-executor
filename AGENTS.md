@@ -10,7 +10,7 @@
 ## mygo 升级
 
 - 只跑 `./scripts/bump-mygo.sh` 升级，别手改单处版本号。
-- `.github/workflows/bump-mygo.yml` 每周一自动跑，`check.sh` 绿就自动合并。它看不出界面变化，介意就合并后跑 `./scripts/check-demo.sh`。
+- `.github/workflows/bump-mygo.yml` 每周一自动跑，`check.sh` 绿就自动合并。`check.sh` 看不出界面变化，介意就合并后跑 `./scripts/check-demo.sh`。
 - 仓库设置要留着 "Allow GitHub Actions to create and approve pull requests"，否则 Merge 步会红。
 
 ## 演示动图
