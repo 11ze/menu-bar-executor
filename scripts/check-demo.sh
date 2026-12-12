@@ -14,6 +14,14 @@
 # 本地跑，不进 CI（CI 的 ffmpeg 版本一变就会假红）。
 set -euo pipefail
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/help.sh"
+case "${1:-}" in
+  -h | --help)
+    print_help "$0"
+    exit 0
+    ;;
+esac
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 expected=${1:-$root/assets/demo.gif}
 

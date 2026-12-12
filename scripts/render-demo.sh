@@ -10,6 +10,14 @@
 # README 引用的 assets/demo.gif 要跟着源码一起提交；mp4 是中间产物，不入库。
 set -euo pipefail
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/help.sh"
+case "${1:-}" in
+  -h | --help)
+    print_help "$0"
+    exit 0
+    ;;
+esac
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${MBE_DEMO_OUT:-/tmp/mbe-demo/menubar-executor-demo.mp4}
 mkdir -p "$(dirname "$out")"

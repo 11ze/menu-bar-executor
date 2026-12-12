@@ -6,6 +6,14 @@
 # 「1.0.0-beta.11」这种少个 v、go install 直接拒收的版本。
 set -euo pipefail
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/help.sh"
+case "${1:-}" in
+  -h | --help)
+    print_help "$0"
+    exit 0
+    ;;
+esac
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's|.*egoist/mygo v\([^ ]*\).*|v\1|p' "$root/app/go.mod" | head -1)
 if [ -z "$version" ]; then

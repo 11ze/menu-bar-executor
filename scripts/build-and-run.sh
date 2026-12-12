@@ -6,6 +6,14 @@
 #   ./scripts/build-and-run.sh --panel    # 启动后打开命令面板
 set -euo pipefail
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/help.sh"
+case "${1:-}" in
+  -h | --help)
+    print_help "$0"
+    exit 0
+    ;;
+esac
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="$ROOT/app"
 BUILD_DIR="/tmp/mbe-build"

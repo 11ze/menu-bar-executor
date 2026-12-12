@@ -9,6 +9,14 @@
 #   ./scripts/check-version.sh --require-tag  # CI：没有 tag 直接失败
 set -euo pipefail
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/help.sh"
+case "${1:-}" in
+  -h | --help)
+    print_help "$0"
+    exit 0
+    ;;
+esac
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 require_tag=0
 [ "${1:-}" = "--require-tag" ] && require_tag=1

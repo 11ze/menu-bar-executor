@@ -12,6 +12,14 @@
 # 本机跑只写 dist/，不上传；需要手动上传时用输出末尾打印的 gh 命令。
 set -euo pipefail
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/help.sh"
+case "${1:-}" in
+  -h | --help)
+    print_help "$0"
+    exit 0
+    ;;
+esac
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 app_dir="$root/app"
 version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$app_dir/mygo.json" | head -1)

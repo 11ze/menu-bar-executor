@@ -1,21 +1,16 @@
 # MenuBarExecutor 开发说明
 
-macOS 菜单栏命令执行器，Go 和 mygo 实现。用户说明见根 README，这里只写开发要知道的。
+macOS 菜单栏命令执行器，Go 和 mygo 实现。用户说明见根 README。
 
-## 构建
+构建、校验、发版怎么做，看脚本自己的 `--help`（`./scripts/*.sh --help`）。校验入口只有
+`./scripts/check.sh` 一个，CI 调的是同一条。版本号只在 `app/go.mod` 与 `app/mygo.json` 里，
+文档不复述数字。
 
-- 需要 macOS 14.0 起。Go 和 mygo 版本只在 `app/go.mod` 里定，装 CLI 用 `go install github.com/egoist/mygo/cmd/mygo@<app/go.mod 里的版本>`。
-- 仓库根跑 `./scripts/build-and-run.sh`，加 `--panel` 直接开面板。它会结束在跑的实例，未保存的编辑会丢失。
-- 先构建到 `/tmp` 再替换 `~/Applications`，避开 iCloud 扩展属性影响签名。手动构建 `cd app && mygo build -o /tmp/mbe-build`，产物在 `/tmp/mbe-build/darwin-<arch>/MenuBarExecutor.app`。
+## 配置目录
 
-## 校验
-
-```sh
-./scripts/check.sh                                       # 与 CI 同一条，配置目录指到临时目录
-cd app && MBE_CONFIG_DIR=/tmp/mbe-golden go test ./...   # 只跑测试，不碰真实配置
-```
-
-`MBE_CONFIG_DIR` 换一个配置目录，测试和灰度都用它，默认 `~/.config/menu-bar-executor`。它同时接管 mygo 的用户数据目录，所以 updater 插件的 `updater.json`（更新偏好）也落在里面，不会写 `~/Library/Application Support/MenuBarExecutor`。
+`MBE_CONFIG_DIR` 换配置目录，测试和灰度都用它，默认 `~/.config/menu-bar-executor`。
+它同时接管 mygo 的用户数据目录，所以 updater 插件的 `updater.json`（更新偏好）也落在里面，
+不会写 `~/Library/Application Support/MenuBarExecutor`。
 
 ## 与旧版的差异
 
@@ -27,5 +22,4 @@ cd app && MBE_CONFIG_DIR=/tmp/mbe-golden go test ./...   # 只跑测试，不碰
 
 ## 仍需实机确认
 
-- 通知点击回调仍需实机确认。`update:` 和 `history:` 前缀的路由已实现。
-- 快捷键录制的点按交互、输入源切换只在单测层面验证过。
+通知点击回调、快捷键录制的点按交互、输入源切换只在单测层面验证过。

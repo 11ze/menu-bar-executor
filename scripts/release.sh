@@ -14,6 +14,10 @@
 # Release 直接对外可见，客户端下一次检查更新就能看到。
 set -euo pipefail
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/help.sh"
+# 本脚本会 cd 到仓库根再解析参数，所以先记住自己的绝对路径，否则 --help 打不开自己。
+self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
@@ -32,7 +36,7 @@ while [ $# -gt 0 ]; do
 	--yes | -y) assume_yes=1 ;;
 	--patch | --minor | --major) kind="${1#--}" ;;
 	-h | --help)
-		sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+		print_help "$self"
 		exit 0
 		;;
 	-*)

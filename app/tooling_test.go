@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -105,7 +106,7 @@ func TestMygoVersionConsistent(t *testing.T) {
 				checked++
 				got := strings.TrimSuffix(strings.TrimPrefix(m[1], "v"), ".")
 				if got != want {
-					t.Errorf("%s 写的是 mygo %s，go.mod 里是 %s", path, got, want)
+					t.Errorf("%s 写的是 mygo %s，go.mod 里是 %s；别手改单处，跑 ./scripts/bump-mygo.sh", path, got, want)
 				}
 			}
 		}
@@ -207,19 +208,65 @@ func TestMarkdownLinksResolve(t *testing.T) {
 	}
 }
 
-// TestCheckScriptIsSingleEntry 保证文档只指向一个校验入口，且 CI 跑的是同一个脚本。
-// 文档写 gofmt/vet/test 三步就会和 CI 漂移。
-func TestCheckScriptIsSingleEntry(t *testing.T) {
+// TestWorkflowsShareTheSingleCheckEntry 保证所有 workflow 都只调 scripts/check.sh，
+// 不自己拼 gofmt/vet/test。文档因此不必复述校验步骤：本地与 CI 是同一个入口。
+// 顺带钉住各 workflow 该调的脚本，否则「发版跑 release.sh / 升级跑 bump-mygo.sh」
+// 这类说法会悄悄过期。
+func TestWorkflowsShareTheSingleCheckEntry(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repoRoot, "scripts", "check.sh")); err != nil {
 		t.Fatalf("scripts/check.sh 不存在：%v", err)
 	}
-	ci := readRepo(t, filepath.Join(".github", "workflows", "ci.yml"))
-	if !strings.Contains(ci, "scripts/check.sh") {
-		t.Error("ci.yml 没有调用 scripts/check.sh，本地与 CI 会漂移")
+	workflows := workflowFiles(t)
+	callers := 0
+	for _, path := range workflows {
+		text := readRepo(t, path)
+		for _, banned := range []string{"go vet ./...", "go test ./...", "gofmt -l"} {
+			if strings.Contains(text, banned) {
+				t.Errorf("%s 里手写了一遍 %q，改成只调 scripts/check.sh", path, banned)
+			}
+		}
+		if strings.Contains(text, "scripts/check.sh") {
+			callers++
+		}
 	}
-	if strings.Contains(ci, "go vet ./...") || strings.Contains(ci, "go test ./...") {
-		t.Error("ci.yml 里又手写了一遍 vet/test，改成只调 scripts/check.sh")
+	if callers != len(workflows) {
+		t.Errorf("%d 个 workflow 里只有 %d 个调了 scripts/check.sh，本地与 CI 会漂移", len(workflows), callers)
 	}
+	wanted := []struct {
+		file string
+		call string
+	}{
+		{"release.yml", "scripts/check-version.sh --require-tag"},
+		{"release.yml", "scripts/package.sh"},
+		{"bump-mygo.yml", "scripts/bump-mygo.sh"},
+		{"ci.yml", "go-version-file: app/go.mod"},
+	}
+	for _, w := range wanted {
+		if !strings.Contains(readRepo(t, filepath.Join(".github", "workflows", w.file)), w.call) {
+			t.Errorf("%s 没有调 %s：脚本是流程的唯一出处，workflow 不能另写一套", w.file, w.call)
+		}
+	}
+}
+
+// workflowFiles 返回 .github/workflows 下的 workflow（相对仓库根）。
+func workflowFiles(t *testing.T) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(repoRoot, ".github", "workflows", "*.yml"))
+	if err != nil {
+		t.Fatalf("列 workflow 失败：%v", err)
+	}
+	if len(paths) < 3 {
+		t.Fatalf("只找到 %d 个 workflow，扫描规则大概失效了", len(paths))
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		rel, err := filepath.Rel(repoRoot, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, rel)
+	}
+	return out
 }
 
 // TestShellVarsBeforeCJKUseBraces 拦住 $var 紧跟全角字符的写法。
@@ -440,4 +487,139 @@ func readApp(t *testing.T, path string) string {
 		t.Fatalf("读 %s 失败：%v", path, err)
 	}
 	return string(raw)
+}
+
+// TestEveryScriptAnswersHelp 保证 scripts/ 下每个入口脚本都答得上来 --help。
+// 用法、flag、副作用只写在脚本头注释里，文档只说「跑 --help」：改脚本忘了改
+// 文档，这里会红，而不是让人拿着错指令去执行。
+func TestEveryScriptAnswersHelp(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join(repoRoot, "scripts", "*.sh"))
+	if err != nil {
+		t.Fatalf("列脚本失败：%v", err)
+	}
+	if len(paths) < 5 {
+		t.Fatalf("只找到 %d 个脚本，扫描规则大概失效了", len(paths))
+	}
+	for _, path := range paths {
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 只读 --help，不触发脚本本体（它们会构建、发版、动用户的配置）。
+		out, err := exec.Command("bash", path, "--help").CombinedOutput()
+		if err != nil {
+			t.Errorf("%s --help 退出非 0：%v\n%s", filepath.ToSlash(rel), err, out)
+			continue
+		}
+		lines := 0
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.TrimSpace(line) != "" {
+				lines++
+			}
+		}
+		if lines < 3 {
+			t.Errorf("%s --help 只说得出 %d 行；把用法写进脚本头注释（见 scripts/lib/help.sh）", filepath.ToSlash(rel), lines)
+		}
+	}
+}
+
+// TestCheckScriptIsolatesConfig 保证 check.sh 在跑测试之前把配置目录指到临时目录。
+// 测试会读写设置与历史；指到真实目录就等于改用户自己的配置。
+func TestCheckScriptIsolatesConfig(t *testing.T) {
+	text := readRepo(t, filepath.Join("scripts", "check.sh"))
+	isolate := strings.Index(text, "export MBE_CONFIG_DIR=")
+	runTests := strings.Index(text, "go test ./...")
+	if isolate < 0 {
+		t.Error("check.sh 没有 export MBE_CONFIG_DIR：测试会写进 ~/.config/menu-bar-executor")
+	}
+	if runTests < 0 {
+		t.Error("check.sh 没有跑 go test ./...")
+	}
+	if isolate >= 0 && runTests >= 0 && isolate > runTests {
+		t.Error("MBE_CONFIG_DIR 要在 go test 之前设好，现在设晚了")
+	}
+}
+
+// TestDemoGifIsBuildProduct 盯住演示动图这条链：动图由 render-demo.sh 从真实视图
+// 渲染，README 引用它，发版时 release.sh 重渲并 git add，而字节比对的 check-demo.sh
+// 只在本地跑。任何一环脱节，README 就会长期显示旧界面。
+func TestDemoGifIsBuildProduct(t *testing.T) {
+	gif := filepath.Join(repoRoot, "assets", "demo.gif")
+	raw, err := os.ReadFile(gif)
+	if err != nil {
+		t.Fatalf("读不到 assets/demo.gif：%v", err)
+	}
+	if len(raw) < 24 || !(strings.HasPrefix(string(raw), "GIF87a") || strings.HasPrefix(string(raw), "GIF89a")) {
+		t.Fatal("assets/demo.gif 不是 GIF")
+	}
+	if len(raw) < 50_000 {
+		t.Errorf("assets/demo.gif 只有 %d 字节，像是没重渲或渲坏了；跑 ./scripts/render-demo.sh --gif", len(raw))
+	}
+	if !strings.Contains(readRepo(t, "README.md"), "assets/demo.gif") {
+		t.Error("README.md 没有引用 assets/demo.gif")
+	}
+	if !strings.Contains(readRepo(t, filepath.Join("scripts", "render-demo.sh")), "--gif") {
+		t.Error("render-demo.sh 不认 --gif：动图就出不来")
+	}
+	release := readRepo(t, filepath.Join("scripts", "release.sh"))
+	for _, want := range []string{"render-demo.sh --gif", "git add assets/demo.gif"} {
+		if !strings.Contains(release, want) {
+			t.Errorf("release.sh 里没有 %q：发版不会把动图重渲并提交", want)
+		}
+	}
+	// 字节比对不进 CI：不同 ffmpeg 版本渲出来必然不同，进了只会假红。
+	// 注释里提到它不算调用，所以先剥掉行注释再看。
+	for _, path := range workflowFiles(t) {
+		for _, line := range strings.Split(readRepo(t, path), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			if strings.Contains(line, "check-demo.sh") {
+				t.Errorf("%s 调了 check-demo.sh；ffmpeg 一升级就会假红，它只在本地跑", path)
+				break
+			}
+		}
+	}
+}
+
+// switchBaseAllowlist 登记「无外观底座」的使用：确实要换外观才用 ui.SwitchBase，
+// 并且要写清为什么不给框架做（AGENTS.md 那条「有原生用原生」的机械版）。
+// 键是相对 app/ 的文件路径。
+var switchBaseAllowlist = map[string]string{}
+
+// TestNoHandDrawnFrameworkControls 保证没人给自己的开关：框架有 ui.Switch(on, label)。
+// 自绘控件是界面一致性最容易烂的地方，与其在文档里叮嘱，不如直接拦。
+func TestNoHandDrawnFrameworkControls(t *testing.T) {
+	used := map[string]bool{}
+	for _, path := range goSources(t) {
+		if !strings.Contains(readApp(t, path), "ui.SwitchBase") {
+			continue
+		}
+		slash := filepath.ToSlash(path)
+		used[slash] = true
+		reason, ok := switchBaseAllowlist[slash]
+		if !ok {
+			t.Errorf("%s 用了 ui.SwitchBase；框架有 ui.Switch(on, label)，先确认是不是真要换外观，要就登记到 switchBaseAllowlist 并写理由", slash)
+			continue
+		}
+		if strings.TrimSpace(reason) == "" {
+			t.Errorf("switchBaseAllowlist 里 %s 没写理由", slash)
+		}
+	}
+	for file := range switchBaseAllowlist {
+		if !used[file] {
+			t.Errorf("switchBaseAllowlist 里的 %s 已经不用 ui.SwitchBase 了，删掉这条登记", file)
+		}
+	}
+}
+
+// TestAgentsDocStaysTiny 给 AGENTS.md 定个上限。
+// 能被测试或脚本 --help 表达的规则不该留在文档里：这一版把校验入口、workflow 门禁、
+// 演示动图、发版资产、更新说明、原生控件都换成了检查，剩下的应该只有判断。
+func TestAgentsDocStaysTiny(t *testing.T) {
+	const limit = 1200
+	raw := readRepo(t, "AGENTS.md")
+	if len(raw) > limit {
+		t.Errorf("AGENTS.md 有 %d 字节，上限 %d：能自动化检查的别写进来，脚本用法写进脚本头注释", len(raw), limit)
+	}
 }
