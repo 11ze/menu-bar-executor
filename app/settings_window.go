@@ -92,10 +92,9 @@ func (a *app) openLibrarySelected() {
 			}
 		}
 	}
-	// 旧版 ⌘E 打开命令库后收起面板，避免两个窗口叠着。
-	if a.panel != nil {
-		a.panel.Hide()
-	}
+	// 旧版 ⌘E 打开命令库后收起面板，避免两个窗口叠着。关闭走 hide()：那里才恢复
+	// 输入法、落盘窗口几何，直接调 panel.Hide() 会漏掉这些。
+	a.hide()
 	a.openSettingsSection("commands")
 	su := a.settingsUI
 	if su == nil || cmd == nil {

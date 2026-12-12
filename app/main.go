@@ -375,6 +375,7 @@ func (a *app) view() {
 				Select(a.sel).
 				Header(func(it palette.Item) bool { return !it.IsCommand() }).
 				KeepAccent().
+				SelectionColor(s.Transparent).
 				RowStyle(rowStyle).
 				OnActivate(func(it palette.Item) {
 					if it.IsCommand() {
@@ -745,37 +746,88 @@ func (a *app) show() {
 	log.Printf("panel shown in %dms", time.Since(start).Milliseconds())
 }
 
+// inputSourceCurrent / inputSourceSelect 是真实现（Carbon TIS）的入口，留成变量是为了
+// 单测能换成假的：go test 里没有输入法可切，能验的只有「什么时候切、切到哪个」。
+// 跟 registerGlobalShortcut 是同一套做法。
+var (
+	inputSourceCurrent = inputsource.Current
+	inputSourceSelect  = inputsource.Select
+)
+
+// 面板隐藏到焦点真的交回上一个应用之间有几十毫秒空档，太早切输入法一样会被
+// 那个应用自己的输入源盖掉，所以延一小段再切（跟 focusInput 的重试同量级）。
+// 留成变量是为了单测不用真等。
+var inputSourceRestoreDelay = 120 * time.Millisecond
+
+// panelVisible 单独抽成变量，好让「面板是否还开着」在单测里可以替换：
+// 真正的 mygo 窗口要跑在 app runloop 里，go test 造不出来。
+var panelVisible = func(a *app) bool { return a.panel != nil && a.panel.IsVisible() }
+
 // switchInputSource 呼出时切到配置的输入法并记住原输入法（旧版行为）。
 func (a *app) switchInputSource() {
 	if a.settings.DefaultInputSource == nil || *a.settings.DefaultInputSource == "" {
 		return
 	}
 	want := *a.settings.DefaultInputSource
-	cur := inputsource.Current()
+	cur := inputSourceCurrent()
 	if cur == want {
 		return
 	}
 	if a.previousInputSource == "" {
 		a.previousInputSource = cur
 	}
-	if err := inputsource.Select(want); err != nil {
-		log.Printf("切换输入法失败: %v", err)
+	selectInputSource(want, "切换")
+}
+
+// restoreInputSourceAfter 在面板隐藏之后把输入法切回呼出前的那个。
+//
+// 顺序是关键：面板还占着焦点时切输入源，系统会把这次切换记在本进程名下，等焦点
+// 交回用户上一个应用时又被它的输入源盖掉，表现出来的就是「关了面板输入法没变」。
+// 所以先 hideWindow 再切，而且切的那一下还要延后到焦点真的交回去之后。
+func (a *app) restoreInputSourceAfter(hideWindow func()) {
+	hideWindow()
+	prev := a.previousInputSource
+	if prev == "" {
+		return
+	}
+	a.previousInputSource = ""
+	time.AfterFunc(inputSourceRestoreDelay, func() {
+		a.applyOnMain(func() { a.applyInputSourceRestore(prev) })
+	})
+}
+
+// applyInputSourceRestore 是延时到点后的那一步：面板已经关掉才真的切回去。
+// 期间又把面板叫出来时不能切：那会把刚切好的默认输入法盖掉，原输入法留着，
+// 等下一次关面板再恢复。
+func (a *app) applyInputSourceRestore(prev string) {
+	if panelVisible(a) {
+		if a.previousInputSource == "" {
+			a.previousInputSource = prev
+		}
+		return
+	}
+	selectInputSource(prev, "恢复")
+}
+
+// selectInputSource 切到输入源 id，action 是日志里的动作名（切换 / 恢复）。
+// 切不过去只记日志：输入法不该拖累面板的开与关。
+func selectInputSource(id, action string) {
+	if inputSourceCurrent() == id {
+		return
+	}
+	if err := inputSourceSelect(id); err != nil {
+		log.Printf("%s输入法失败: %v", action, err)
 	}
 }
 
-// restoreInputSource 关闭面板时恢复呼出前的输入法。
-func (a *app) restoreInputSource() {
-	if a.previousInputSource == "" {
+// applyOnMain 是「有面板就走 UI 线程，没面板就直接执行」的 onMain：
+// 单测里 a.panel 是 nil，onMain 会把回调丢掉，延时的输入法恢复就无从验证。
+func (a *app) applyOnMain(fn func()) {
+	if a.panel == nil {
+		fn()
 		return
 	}
-	prev := a.previousInputSource
-	a.previousInputSource = ""
-	cur := inputsource.Current()
-	if cur != prev {
-		if err := inputsource.Select(prev); err != nil {
-			log.Printf("恢复输入法失败: %v", err)
-		}
-	}
+	a.onMain(fn)
 }
 
 func (a *app) focusInput() {
@@ -796,11 +848,10 @@ func (a *app) hide() {
 	if a.panel == nil || !a.panel.IsVisible() {
 		return
 	}
-	a.restoreInputSource()
 	a.cancelAutoCommands()
 	if a.settingsErr != nil {
 		// 旧版在配置损坏时不写盘覆盖；这里同样跳过位置回写。
-		a.panel.Hide()
+		a.restoreInputSourceAfter(a.panel.Hide)
 		return
 	}
 	// 写回位置前先按 mtime 重读：面板开着时用户可能手改了 settings.json，
@@ -819,7 +870,7 @@ func (a *app) hide() {
 			log.Printf("保存面板位置失败: %v", err)
 		}
 	}
-	a.panel.Hide()
+	a.restoreInputSourceAfter(a.panel.Hide)
 }
 
 // position 恢复上次位置（与任一屏幕相交才用），否则居中到主屏。
