@@ -24,7 +24,11 @@ const (
 )
 
 var (
-	libHeader       = style.Of(style.Direction(style.Horizontal), style.Padding(0, 18), style.Height(55), style.Align(style.Center), style.Gap(12), style.Background(colMaterial))
+	// 左边留 88：原生红绿灯（TrafficLightPosition 20,18，实测圆点占窗口内
+	// x 21–79、y 18–32，圆心在 25）画在这个头部上面，标题得从它们右边开始，
+	// 否则会被盖住。底部留 5 是把行内容抬上去：55 高的行原本居中在 27.5，
+	// 减 5 之后中心落到 25，正好压在圆心那条水平线上。挪的是文字，不是红绿灯。
+	libHeader       = style.Of(style.Direction(style.Horizontal), style.Padding(0, 18, 5, 88), style.Height(55), style.Align(style.Center), style.Gap(12), style.Background(colMaterial))
 	libTitle        = style.Of(style.FontSize(12.5), style.FontWeight(600), style.TextColor(colText))
 	libSide         = style.Of(style.Width(240), style.Height(style.Fill), style.Background(colMaterial))
 	libSideScroll   = style.Of(style.Padding(12, 10, 10, 10), style.Gap(2))
@@ -187,18 +191,18 @@ func (su *settingsUI) commitGroup(name string) {
 	}
 	su.a.settings.GroupOrder = append(su.a.settings.GroupOrder, name)
 	if err := su.a.saveSettings(su.a.settings); err != nil {
-		su.status.Set("保存失败：" + err.Error())
+		notifyFail("保存失败", err.Error())
 		return
 	}
 	su.syncGroups()
-	su.status.Set("已新建分组 " + name)
+	notify("已新建分组 " + name)
 	su.goRoute("group:" + name)
 }
 
 func (su *settingsUI) shortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
 		if su.section.Get() == "commands" {
-			su.commit()
+			su.commitAndNotify()
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
@@ -239,20 +243,29 @@ func (su *settingsUI) requestClose() {
 		if err != nil {
 			return
 		}
-		switch res.Button {
-		case 0:
-			su.commit()
-		case 1:
-			su.a.loadSettings()
-			su.resetCards()
-			su.status.Set("已放弃未保存的修改")
-		default:
+		if !su.applyCloseChoice(res.Button) {
 			return
 		}
 		su.win.Hide()
 		return
 	}
 	su.win.Hide()
+}
+
+// applyCloseChoice 执行「放弃未保存的更改？」里的选择，返回窗口能不能关掉。
+// 「保存并关闭」写不成功就留住窗口：失败提示只在窗口里看得见，关掉等于什么
+// 都没说，用户还会以为改动存上了。「放弃更改」那条不必再提示一次——窗口马上
+// 就藏起来，用户看不到。
+func (su *settingsUI) applyCloseChoice(button int) bool {
+	switch button {
+	case 0:
+		return su.commit()
+	case 1:
+		su.a.loadSettings()
+		su.resetCards()
+		return true
+	}
+	return false
 }
 
 // mygo 的 Text 放进带背景/固定高度的盒子后按基线排版，不会垂直居中；
@@ -296,7 +309,18 @@ var hiddenEyeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/s
 // runBtn 是底栏唯一的带框按钮「试跑」：直接用 mygo 原生 Button，底色/边框/hover/
 // 焦点环都走原生实现（对应 site 的 .foot-btn）。高度写死 26，才能和旁边的
 // plainBtn、primaryBtn 对齐在同一条基线上。
-func (su *settingsUI) runBtn(label string, fn func()) {
+//
+// running 为真时换成进行态：文案点明在跑，按钮停用。停用不只是外观——它挡掉
+// 连点，试跑的结果弹窗是模态的，两次会排着弹。
+func (su *settingsUI) runBtn(running func() bool, fn func()) {
+	// 文案和停用都交给框架绑定：传函数而不是先取值，变化时才只更新这两处，
+	// 不必等整个视图重建。
+	label := func() string {
+		if running() {
+			return "试跑中…"
+		}
+		return "试跑"
+	}
 	b := ui.Button("").Label(label).Style(style.Of(
 		style.Direction(style.Horizontal), style.Gap(5), style.NoShrink(true),
 		style.Height(26), style.Padding(0, 10), style.Radius(6),
@@ -310,6 +334,7 @@ func (su *settingsUI) runBtn(label string, fn func()) {
 		ui.Text(label).Style(style.Of(style.FontSize(12), style.TextColor(colText), style.NoWrap(true)))
 	})
 	b.OnClick(fn)
+	b.Disabled(running)
 }
 
 // dirtyBadge 显示「未保存」，避免编辑后忘记点保存。
@@ -322,50 +347,11 @@ func (su *settingsUI) dirtyBadge() {
 	})
 }
 
+// headerBar 是窗口自己的标题栏。红绿灯用原生的（TrafficLightPosition 挪进
+// 头部），这里只留出它们占的位置，其余部分拖动窗口。
 func (su *settingsUI) headerBar() {
 	ui.Row().Style(libHeader).DragWindow().Children(func() {
-		ui.Row().Style(style.Of(style.Direction(style.Horizontal), style.Gap(8), style.Align(style.Center))).Children(func() {
-			trafficDot(style.RGB(255, 95, 87), "×", func() { su.requestClose() })
-			trafficDot(style.RGB(254, 188, 46), "−", func() { su.win.Minimize() })
-			trafficDot(style.RGB(40, 200, 64), "＋", func() { su.win.ToggleMaximize() })
-		})
 		ui.Text("MenuBarExecutor").Style(style.Of(libTitle, style.Padding(0, 0, 0, 0)))
-		su.dirtyBadge()
-		ui.Text(func() string { return su.status.Get() }).Style(style.Of(style.FontSize(11), style.TextColor(colMuted), style.Grow(1)))
-	})
-}
-
-// trafficDot 自绘红绿灯：隐藏原生按钮后由视图负责关闭/最小化/缩放。
-// 符号用线条绘制（Text 的基线居中会偏移），尺寸按 macOS 12pt 圆点。
-func trafficDot(color style.Color, glyph string, action func()) {
-	h := ui.NewSignal(false)
-	var el ui.Element
-	el = ui.Box().Style(style.Of(style.Width(12), style.Height(12), style.Radius(6), style.Background(color))).
-		OnHover(func(in bool) { h.Set(in) }).
-		OnClick(action).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			if !h.Peek() {
-				return
-			}
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			ink := style.RGB(70, 45, 30)
-			seg := func(x0, y0, x1, y1 float32) {
-				p.StrokePolyline([][2]float32{{x0, y0}, {x1, y1}}, 1.0, ink)
-			}
-			switch glyph {
-			case "×":
-				seg(cx-2.4, cy-2.4, cx+2.4, cy+2.4)
-				seg(cx-2.4, cy+2.4, cx+2.4, cy-2.4)
-			case "−":
-				seg(cx-3, cy, cx+3, cy)
-			case "＋":
-				seg(cx-3, cy, cx+3, cy)
-				seg(cx, cy-3, cx, cy+3)
-			}
-		})
-	ui.Effect(func() {
-		h.Get()
-		el.Repaint()
 	})
 }
 
@@ -700,7 +686,7 @@ func (su *settingsUI) inspectorFor(c *commandCard) {
 			}()
 		})
 		ui.Row().Style(libBottomBar).Children(func() {
-			su.runBtn("试跑", func() { su.dryRun(c) })
+			su.runBtn(su.isRunning, func() { su.dryRun(c) })
 			su.plainBtn("删除", func() {
 				if i := indexOfCommand(su.cards, c.id); i >= 0 {
 					su.deleteCard(i)
@@ -711,13 +697,10 @@ func (su *settingsUI) inspectorFor(c *commandCard) {
 			su.plainBtn("撤销", func() {
 				// 撤销本次全部未保存修改（含新增、删除）：只回填卡片信号，不重建窗口。
 				su.a.loadSettings()
-				if su.restoreCards() {
-					su.status.Set("已撤销；原命令已不存在，已切到相邻命令")
-				} else {
-					su.status.Set("已撤销到上次保存的状态")
-				}
+				su.restoreCards()
+				notify("已撤销")
 			})
-			su.primaryBtn("保存更改", func() { su.commit() })
+			su.primaryBtn("保存更改", func() { su.commitAndNotify() })
 		})
 	})
 }
@@ -752,11 +735,11 @@ func (su *settingsUI) settingsRoute() {
 								}
 								acc := su.shortcutKey.Peek().Accelerator()
 								if err := su.a.applyShortcut(acc); err != nil {
-									su.status.Set(err.Error())
+									notifyFail("快捷键不可用", err.Error())
 									su.shortcutKey.Set(parseAccelerator(su.a.shortcut))
 									return
 								}
-								su.status.Set("快捷键: " + shortcutLabel(acc))
+								notify("快捷键: " + shortcutLabel(acc))
 							}).
 							Style(libSetWidth)
 					})
@@ -1033,7 +1016,7 @@ func (su *settingsUI) resetCards() {
 // restoreCards 还原到已保存配置，并尽量留在第三栏。
 // 被还原掉的多是新增或副本命令，原 ID 不再存在；此时按原位置选择相邻命令，
 // 避免右侧编辑栏退回“选择一条命令”的空状态。
-func (su *settingsUI) restoreCards() bool {
+func (su *settingsUI) restoreCards() {
 	prevID := su.selCmd.Peek()
 	prevIndex := -1
 	for i, c := range su.cards {
@@ -1045,10 +1028,10 @@ func (su *settingsUI) restoreCards() bool {
 	su.pending = false
 	su.build()
 	if prevID == "" || indexOfCommand(su.cards, prevID) >= 0 {
-		return false
+		return
 	}
 	if len(su.cards) == 0 {
-		return false
+		return
 	}
 	idx := prevIndex
 	if idx < 0 {
@@ -1058,7 +1041,6 @@ func (su *settingsUI) restoreCards() bool {
 		idx = len(su.cards) - 1
 	}
 	su.selCmd.Set(su.cards[idx].id)
-	return true
 }
 
 // selectCommand 选中命令；列表按 ID 记录选中，无需再同步下标。
@@ -1090,7 +1072,9 @@ func (su *settingsUI) renameGroup(oldName, newName string) {
 	}
 	for _, g := range su.a.settings.GroupOrder {
 		if g == newName {
-			su.status.Set("分组已存在：" + newName)
+			// 重名是输入不合法，不是系统故障：4 秒提示够用，
+			// 不该留一条要手动关的红条。
+			notify("分组已存在：" + newName)
 			return
 		}
 	}
@@ -1115,7 +1099,7 @@ func (su *settingsUI) renameGroup(oldName, newName string) {
 	su.syncGroups()
 	su.refreshDirty()
 	su.goRoute("group:" + newName)
-	su.status.Set("已重命名为 " + newName)
+	notify("已重命名为 " + newName)
 }
 
 func (su *settingsUI) deleteGroup(name string) {
@@ -1150,7 +1134,7 @@ func (su *settingsUI) deleteGroup(name string) {
 	su.syncGroups()
 	su.refreshDirty()
 	su.goRoute("all")
-	su.status.Set("已删除分组 " + name)
+	notify("已删除分组 " + name)
 }
 
 // moveGroupBefore 把拖拽的分组移动到目标分组之前（拖拽排序）。
@@ -1193,8 +1177,8 @@ func (su *settingsUI) moveCommandToGroup(id, group string) {
 	su.refreshDirty()
 	su.a.rebuild()
 	if group == "" {
-		su.status.Set("已移动到未分组")
+		notify("已移动到未分组")
 	} else {
-		su.status.Set("已移动到 " + group)
+		notify("已移动到 " + group)
 	}
 }

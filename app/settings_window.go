@@ -19,10 +19,9 @@ import (
 )
 
 type settingsUI struct {
-	a      *app
-	win    *mygo.Window
-	cards  []*commandCard
-	status *ui.Signal[string]
+	a     *app
+	win   *mygo.Window
+	cards []*commandCard
 
 	// cardsSig / groups / rev 让已挂载的视图跟随数据变化；
 	// cards 与 cardsSig 指向同一份切片，供同步逻辑直接下标访问。
@@ -39,6 +38,8 @@ type settingsUI struct {
 	// pending 表示设置已改在内存、但还没写盘（新增/复制/删除后点保存才落盘）。
 	pending bool
 
+	// running 表示底栏的「试跑」有任务在跑：按钮据此换成进行态并停用。
+	running     *ui.Signal[bool]
 	shortcutKey *ui.Signal[ui.KeyShortcut]
 
 	inputSource *ui.Signal[string]
@@ -127,7 +128,7 @@ func (a *app) openSettingsSection(section string) {
 	if a.settingsUI == nil {
 		a.settingsUI = &settingsUI{
 			a:           a,
-			status:      ui.NewSignal(""),
+			running:     ui.NewSignal(false),
 			rev:         ui.NewSignal(0),
 			shortcutKey: ui.NewSignal(parseAccelerator(a.shortcutToApply())),
 			section:     ui.NewSignal(section),
@@ -369,18 +370,27 @@ func truncateBody(s string) string {
 	return string(r[:max]) + "\n…（输出过长，仅显示前 1200 字，完整内容用「复制输出」）"
 }
 
+// runCommand 是真正跑命令的入口，抽成变量好让测试盯住「只起一个进程」。
+var runCommand = runner.Run
+
 // dryRun 试跑命令：不记历史、不发通知，结果用原生弹窗展示并可复制。
+//
+// 进行中时就占住「试跑」按钮（文案变「试跑中…」并停用，见 runBtn），
+// 一是不必再拿一条限时提示去猜要跑多久，二是挡住连点起第二个进程——
+// 结果弹窗是模态的，两次会排着弹。
 func (su *settingsUI) dryRun(c *commandCard) {
+	if su.isRunning() {
+		return
+	}
 	text := strings.TrimSpace(c.command.Peek())
 	if text == "" {
-		su.status.Set("命令为空")
+		notify("命令为空")
 		return
 	}
 	name := strings.TrimSpace(c.name.Peek())
 	if name == "" {
 		name = text
 	}
-	su.status.Set("试跑中…")
 	// 与实际执行走同一套参数：直接执行标记跳过 ~/.zshrc，工作目录一致，
 	// 否则试跑的结果（和耗时）会和面板里执行对不上。
 	req := runner.Command{
@@ -390,8 +400,10 @@ func (su *settingsUI) dryRun(c *commandCard) {
 		Timeout:          runner.DefaultTimeout,
 		MaxOutputBytes:   runner.DefaultMaxOutputBytes,
 	}
+	// 置位要在起 goroutine 之前：连点的第二下也是这个函数，同步挡住。
+	su.setRunning(true)
 	go func() {
-		runner.Run(req, func(o runner.Outcome) {
+		runCommand(req, func(o runner.Outcome) {
 			detail := strings.TrimRight(o.Output, "\n")
 			if f := strings.TrimSpace(o.Failure); f != "" {
 				detail += "\n\n" + f
@@ -409,9 +421,46 @@ func (su *settingsUI) dryRun(c *commandCard) {
 			if derr == nil && res.Button == 1 {
 				mygo.Clipboard.WriteText(o.Output)
 			}
-			su.win.Update(func() { su.status.Set("试跑完成") })
+			// 弹窗已经把结果给全了，不再补一条「试跑完成」。
+			su.finishDryRun()
 		})
 	}()
+}
+
+// isRunning 报告「试跑」是否正在跑。测试里手搭的 settingsUI 没这个信号，当没跑。
+func (su *settingsUI) isRunning() bool {
+	return su.running != nil && su.running.Get()
+}
+
+// setRunning 记下试跑的开始和结束。信号归 UI 线程，后台回调要走 win.Update。
+func (su *settingsUI) setRunning(v bool) {
+	if su.running != nil {
+		su.running.Set(v)
+	}
+}
+
+// updateUI 在命令库窗口的上下文里跑 fn。信号和提示都归 UI 线程，后台回调
+// 必须经这里。单测手搭的 settingsUI 没有窗口，就直接跑：否则「跑完复位」
+// 这类逻辑永远测不到。
+func (su *settingsUI) updateUI(fn func()) {
+	if su.win == nil {
+		fn()
+		return
+	}
+	su.win.Update(fn)
+}
+
+// notifyInSettings 把提示发到命令库窗口自己的上下文。addCommand 会被面板
+// 空态的「添加命令」调用，那时 ui.Current 是面板（见 status_toast.go），
+// 提示会落在面板上：用户一点命令库，面板失焦隐藏，提示就跟着没了。
+func (su *settingsUI) notifyInSettings(msg string) {
+	su.updateUI(func() { notify(msg) })
+}
+
+// finishDryRun 收尾试跑：把按钮从进行态放回来。抽出来是为了能单独测——
+// 真正的收尾回调后面还跟着原生结果弹窗，测试里弹不出来。
+func (su *settingsUI) finishDryRun() {
+	su.updateUI(func() { su.setRunning(false) })
 }
 
 // matchInputName 把旧配置里的输入法父项 ID 对到当前可见的模式项。
@@ -438,8 +487,14 @@ func cmdIDPrefix(id string) string {
 	return "ID " + id
 }
 
-// commit 把卡片内容合并回 settings 并写盘。
-func (su *settingsUI) commit() {
+// commit 把内存里的改动写盘，返回有没有写成功。
+//
+// 成功时不弹提示：提示归调用方（commitAndNotify）。「保存并关闭」那条路上
+// 窗口紧接着就藏起来，弹了也没人看得见（见 status_toast.go 的寿命说明）。
+// 失败仍在这里直接弹常驻红提示：只有这里知道是登录项还是写盘出的问题，
+// 调用方没有第二处能说清。调用方据返回值决定要不要关窗——失败时窗口得
+// 留着，否则那条红提示跟着窗口一起消失。
+func (su *settingsUI) commit() bool {
 	cmds := su.apply()
 	st := su.a.settings
 	st.Commands = cmds
@@ -447,18 +502,29 @@ func (su *settingsUI) commit() {
 	// 先把「登录时启动」落到系统：系统调用失败就放弃保存，避免配置里记着 true
 	// 而系统并未生效（旧版 setLaunchAtLogin 同样先改系统项再落盘）。
 	if err := su.a.syncLaunchAtLogin(st.LaunchAtLogin); err != nil {
-		su.status.Set(err.Error())
-		return
+		notifyFail("登录项设置失败", err.Error())
+		return false
 	}
 	if err := su.a.saveSettings(st); err != nil {
-		su.status.Set("保存失败: " + err.Error())
-		return
+		notifyFail("保存失败", err.Error())
+		return false
 	}
 	su.a.settings = st
 	su.pending = false
 	su.syncGroups()
 	su.refreshDirty()
-	su.status.Set("已保存 " + time.Now().Format("15:04:05"))
+	return true
+}
+
+// commitAndNotify 保存并报告结果，给窗口还开着时的保存入口用：⌘S 和
+// 「保存更改」都是这种。「保存并关闭」不走它——那条路上窗口马上就藏起来，
+// 提示没人看得见（toast 计时照跑，几秒后静默过期），窗口关掉本身就是结果。
+func (su *settingsUI) commitAndNotify() bool {
+	if !su.commit() {
+		return false
+	}
+	su.markPrefsSaved()
+	return true
 }
 
 // prefsFromSignals 把设置分区的偏好项从信号写进 st。
@@ -484,9 +550,10 @@ func (su *settingsUI) setAutoDownloadPref() {
 	su.markPrefsSaved()
 }
 
-// markPrefsSaved 是几处「偏好已落盘」共用的提示。
+// markPrefsSaved 是「已落盘」的统一提示：设置分区的偏好项、以及窗口还开着
+// 时的保存（commitAndNotify）都用它，措辞和时间格式只有一处。
 func (su *settingsUI) markPrefsSaved() {
-	su.status.Set("已保存 " + time.Now().Format("15:04:05"))
+	notify("已保存 " + time.Now().Format("15:04:05"))
 }
 
 // prefsChanged 把设置分区的偏好项立刻落盘。设置分区没有保存按钮（commit 只在命令分区
@@ -499,11 +566,11 @@ func (su *settingsUI) prefsChanged() {
 	if err := su.a.syncLaunchAtLogin(st.LaunchAtLogin); err != nil {
 		// 系统登录项没设成功就把开关回滚到上次保存的值，别让界面显示已开。
 		su.launchAtLogin.Set(su.a.settings.LaunchAtLogin)
-		su.status.Set(err.Error())
+		notifyFail("登录项设置失败", err.Error())
 		return
 	}
 	if err := su.a.saveSettings(st); err != nil {
-		su.status.Set("保存失败: " + err.Error())
+		notifyFail("保存失败", err.Error())
 		return
 	}
 	su.a.settings = st
@@ -513,7 +580,7 @@ func (su *settingsUI) prefsChanged() {
 // saveCurrent 把 a.settings 原样写盘（不经过卡片合并），用于新增/删除后。
 func (su *settingsUI) saveCurrent() {
 	if err := su.a.saveSettings(su.a.settings); err != nil {
-		su.status.Set("保存失败: " + err.Error())
+		notifyFail("保存失败", err.Error())
 		return
 	}
 	// 内存里的 settings 已落盘（含新增/复制/删除），未保存提示可清除；
@@ -558,14 +625,16 @@ func (su *settingsUI) apply() []config.Command {
 func (su *settingsUI) addCommand() {
 	id, err := history.NewUUID()
 	if err != nil {
-		su.status.Set("创建失败: " + err.Error())
+		notifyFail("创建命令失败", err.Error())
 		return
 	}
 	su.a.settings.Commands = append(su.apply(), config.Command{ID: id, Name: "新命令", Command: "echo hi", Notification: true})
 	su.pending = true
 	su.selCmd.Set(id)
 	su.build()
-	su.status.Set("已新增，点「保存更改」后生效")
+	// 这条可能从面板的「添加命令」触发，必须发到命令库窗口，否则提示落在
+	// 面板上、面板一失焦隐藏就没了（见 notifyInSettings）。
+	su.notifyInSettings("已新增，点「保存更改」后生效")
 	su.win.Show()
 }
 
@@ -658,7 +727,7 @@ func (su *settingsUI) confirmDelete() {
 	su.pending = true
 	su.build()
 	su.win.Show()
-	su.status.Set("已删除，点「保存更改」后生效")
+	notify("已删除，点「保存更改」后生效")
 }
 
 func (su *settingsUI) importSettings() {
@@ -674,18 +743,18 @@ func (su *settingsUI) importSettings() {
 	}
 	st, err := config.LoadSettings(paths[0])
 	if err != nil {
-		su.status.Set("导入失败: " + err.Error())
+		notifyFail("导入失败", err.Error())
 		return
 	}
 	if err := su.a.saveSettings(st); err != nil {
-		su.status.Set("导入失败: " + err.Error())
+		notifyFail("导入失败", err.Error())
 		return
 	}
 	su.a.settings = st
 	su.pending = false
 	su.build()
 	su.win.Show()
-	su.status.Set("已导入 " + paths[0])
+	notify("已导入 " + paths[0])
 }
 
 func (su *settingsUI) exportSettings() {
@@ -700,10 +769,10 @@ func (su *settingsUI) exportSettings() {
 	st := su.a.settings
 	st.Commands = su.apply()
 	if err := config.SaveSettings(path, st); err != nil {
-		su.status.Set("导出失败: " + err.Error())
+		notifyFail("导出失败", err.Error())
 		return
 	}
-	su.status.Set("已导出 " + path)
+	notify("已导出 " + path)
 }
 
 // groupsSection 列出全部分组：顺序调整与显示/隐藏（含未分组）。

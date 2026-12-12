@@ -24,7 +24,7 @@
 ## 演示动图
 
 - 动图是构建产物。改了视觉或交互就重跑 `./scripts/render-demo.sh --gif` 并提交 `assets/demo.gif`，不要手工录屏或另写演示界面。
-- 提交前跑 `./scripts/check-demo.sh` 比对字节，这条只在本地，不进 CI。渲染参数都在脚本里，别在别处重写。
+- 平时不用逐次比对：`check-demo.sh` 的字节比对是本地诊断工具，不进 CI，同一条码在不同 ffmpeg 版本下对不上属正常。发版时 `release.sh` 会自己重渲并 `git add assets/demo.gif`，所以只要保证 `./scripts/render-demo.sh --gif` 能跑通就行。渲染参数都在脚本里，别在别处重写。
 
 ## 发布
 

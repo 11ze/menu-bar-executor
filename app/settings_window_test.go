@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -227,7 +228,6 @@ func TestPrefsPersistImmediately(t *testing.T) {
 	applied := stubLoginItem(t, false, nil)
 	su := &settingsUI{
 		a:             a,
-		status:        ui.NewSignal(""),
 		launchAtLogin: ui.NewSignal(false),
 		inputSource:   ui.NewSignal("不切换"),
 		inputIDs:      map[string]string{"不切换": "", "ABC": "com.apple.keylayout.ABC"},
@@ -262,7 +262,6 @@ func TestPrefsChangedKeepsUnsavedCardEdits(t *testing.T) {
 	card.name.Set("one edited")
 	su := &settingsUI{
 		a:             a,
-		status:        ui.NewSignal(""),
 		cards:         []*commandCard{card},
 		pending:       true,
 		launchAtLogin: ui.NewSignal(true),
@@ -292,7 +291,6 @@ func TestSetAutoCheckPrefWritesOnlyChecks(t *testing.T) {
 	calls := stubUpdatePrefs(t, true, false)
 	su := &settingsUI{
 		a:            a,
-		status:       ui.NewSignal(""),
 		autoCheck:    ui.NewSignal(false),
 		autoDownload: ui.NewSignal(false),
 	}
@@ -313,7 +311,6 @@ func TestSetAutoDownloadPrefWritesOnlyDownloads(t *testing.T) {
 	calls := stubUpdatePrefs(t, true, false)
 	su := &settingsUI{
 		a:            a,
-		status:       ui.NewSignal(""),
 		autoCheck:    ui.NewSignal(false),
 		autoDownload: ui.NewSignal(true),
 	}
@@ -324,5 +321,128 @@ func TestSetAutoDownloadPrefWritesOnlyDownloads(t *testing.T) {
 	}
 	if len(calls.checks) != 0 {
 		t.Errorf("拨自动下载不该碰自动检查，实际调用: %v", calls.checks)
+	}
+}
+
+// 「保存并关闭」靠 commit 的返回值决定要不要关窗。保存没成功还关，
+// 失败提示会跟着窗口一起消失，用户以为改动存上了。
+func TestCommitReportsWhetherItSaved(t *testing.T) {
+	stubLoginItem(t, false, nil)
+	if !bareSettingsUI(newTestApp(t)).commit() {
+		t.Fatal("保存成功却报失败")
+	}
+
+	broken := newTestApp(t)
+	broken.settingsErr = errors.New("settings.json 无法解析")
+	if bareSettingsUI(broken).commit() {
+		t.Error("保存失败却报成功：调用方会照样关掉窗口")
+	}
+}
+
+// 「保存并关闭」写不成功就得留住窗口：失败提示只在窗口里看得见，
+// 关掉等于什么都没说，用户还会以为改动存上了。
+func TestCloseKeepsWindowWhenSaveFails(t *testing.T) {
+	stubLoginItem(t, false, nil)
+	broken := newTestApp(t)
+	broken.settingsErr = errors.New("settings.json 无法解析")
+	if bareSettingsUI(broken).applyCloseChoice(0) {
+		t.Error("保存失败还是把窗口关了")
+	}
+	if bareSettingsUI(newTestApp(t)).applyCloseChoice(0) != true {
+		t.Error("保存成功却没关窗")
+	}
+	if bareSettingsUI(newTestApp(t)).applyCloseChoice(2) {
+		t.Error("点取消不该关窗")
+	}
+}
+
+// bareSettingsUI 造一个只够跑 commit 的 settingsUI：信号齐、窗口与卡片列表
+// 为空，因此不会碰到真实窗口。
+func bareSettingsUI(a *app) *settingsUI {
+	return &settingsUI{
+		a:             a,
+		launchAtLogin: ui.NewSignal(false),
+		inputSource:   ui.NewSignal(""),
+		rev:           ui.NewSignal(0),
+	}
+}
+
+// savedToast 找出画面里的「已保存」提示，返回它的文本。
+func savedToast(tt *ui.Tester) (string, bool) {
+	for _, x := range tt.Texts() {
+		if strings.HasPrefix(x, "已保存 ") {
+			return x, true
+		}
+	}
+	return "", false
+}
+
+// 关窗那一刻的提示没人看得见：窗口隐藏后 toast 看不到，计时照跑，几秒后静默
+// 过期，再打开窗口也没有了（见 status_toast.go）。所以「保存并关闭」写盘成功
+// 就不该弹提示——窗口关掉本身就是结果。
+func TestCloseChoiceDoesNotToastOnSave(t *testing.T) {
+	stubLoginItem(t, false, nil)
+	su := bareSettingsUI(newTestApp(t))
+	tt := ui.NewTester(func() {
+		ui.Button("保存并关闭").OnClick(func() { su.applyCloseChoice(0) })
+	}, 400, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Click("保存并关闭"); err != nil {
+		t.Fatalf("点保存并关闭: %v", err)
+	}
+	tt.Frame()
+	if msg, ok := savedToast(tt); ok {
+		t.Errorf("关窗时弹了没人看得见的提示: %q", msg)
+	}
+}
+
+// 窗口还开着的时候保存必须给反馈，否则不知道存上没有。点的是底栏那个真按钮，
+// 不是直接调函数，这样「按钮绑到哪个回调」也一起被盯住。
+func TestSaveChangesButtonToasts(t *testing.T) {
+	stubLoginItem(t, false, nil)
+	su := bareSettingsUI(newTestApp(t))
+	card := dryRunCard("试跑用")
+	tt := ui.NewTester(func() { su.inspectorFor(card) }, 512, 620)
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Click("保存更改"); err != nil {
+		t.Fatalf("点保存更改: %v", err)
+	}
+	tt.Frame()
+	if _, ok := savedToast(tt); !ok {
+		t.Error("保存成功没有提示")
+	}
+}
+
+// 「写盘不弹成功提示、提示归调用方」是这条体验的骨架：关窗路径紧跟 Hide，
+// 谁把成功提示塞回 commit，那条提示就永远没人看见（见 status_toast.go 的
+// 寿命说明）。失败提示相反——只有 commit 知道是登录项还是写盘出错，留在那里。
+func TestCommitDoesNotToast(t *testing.T) {
+	body := stripCommentLines(funcBody(t, "settings_window.go", "func (su *settingsUI) commit() bool {"))
+	for _, no := range []string{`notify("`, "markPrefsSaved("} {
+		if strings.Contains(body, no) {
+			t.Errorf("commit 里又出现了 %s：成功提示要由调用方发，关窗那条路会把它吞掉", no)
+		}
+	}
+	if !strings.Contains(body, "notifyFail(") {
+		t.Error("commit 不再自己弹失败提示：关窗路径会连提示一起藏掉")
+	}
+
+	saveKey := stripCommentLines(funcBody(t, "library.go", "func (su *settingsUI) shortcuts() {"))
+	if !strings.Contains(saveKey, "su.commitAndNotify()") {
+		t.Error("⌘S 没走 commitAndNotify：保存完不会有反馈")
+	}
+}
+
+// addCommand 会被面板空态的「添加命令」调用，那时 ui.Current 是面板：裸 notify
+// 会把「点『保存更改』后生效」发到面板上，用户一点命令库面板就失焦隐藏，提示
+// 跟着没了。所以它必须发到命令库窗口自己的上下文（见 notifyInSettings）。
+func TestAddCommandNotifiesInItsOwnWindow(t *testing.T) {
+	body := stripCommentLines(funcBody(t, "settings_window.go", "func (su *settingsUI) addCommand() {"))
+	if !strings.Contains(body, "su.notifyInSettings(") {
+		t.Error("addCommand 没走 notifyInSettings：从面板触发时提示会落在面板上")
 	}
 }
