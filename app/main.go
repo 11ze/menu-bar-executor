@@ -917,29 +917,6 @@ func (a *app) setPanelResized(resized bool) {
 	}
 }
 
-// resetPanelSize 把面板尺寸改回默认，位置留着：用户拖坏了尺寸又没有别的入口
-// 能改回去，只能删 window-state.json。尺寸本身就是「忘掉记忆、重新按内容自适应」。
-func (a *app) resetPanelSize() {
-	if a.panel == nil {
-		return
-	}
-	b := a.panel.Bounds()
-	a.panel.SetBounds(mygo.Rectangle{X: b.X, Y: b.Y, Width: panelWidth, Height: panelHeight})
-	// SetBounds 会触发 OnResize，那里把自适应关掉并标记「拖过尺寸」；两件事都要
-	// 在它之后再复位一遍，否则重置完等于用户自己又拖了一次。
-	a.panelAutoHeight = true
-	a.panelHeight = panelHeight
-	a.fitPanelHeight(a.model.Peek().Items)
-	if a.windowStates != nil {
-		// 只在内存里改不够：框架那张 map 的值会在退出时覆盖回来，所以这条记录
-		// 也得重写，重启才是默认尺寸。
-		if err := a.windowStates.remember(paletteStateKey, a.panel.Bounds()); err != nil {
-			log.Printf("保存面板尺寸失败: %v", err)
-		}
-	}
-	a.setPanelResized(false)
-}
-
 // onMain 在 UI 线程执行 fn 并等它返回。面板的 Content 与信号都活在主线程上，
 // 后台 goroutine 要读写配置就通过它排队；事件循环已退出时 fn 会被丢弃，
 // 因此用超时兜底，避免退出过程中调用方永久阻塞。
@@ -1072,10 +1049,8 @@ func (a *app) trayMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: click(a.openSettings)},
 		{Label: "执行历史", Accelerator: "CmdOrCtrl+H", Click: click(a.openHistory)},
-		// 面板尺寸是拖出来的，拖坏了没有别的口子能改回去，所以给一项重置。
-		{Label: "重置面板尺寸", Click: click(a.resetPanelSize)},
 		mygo.Separator(),
-		{Label: "检查更新…", Click: click(checkForUpdates)},
+		{Label: "检查更新", Click: click(checkForUpdates)},
 		mygo.Separator(),
 		{Label: "退出", Accelerator: "CmdOrCtrl+Q", Click: click(func() { mygo.App.Quit() })},
 	})

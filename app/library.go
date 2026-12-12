@@ -763,7 +763,7 @@ func (su *settingsUI) settingsRoute() {
 						ui.Switch(su.autoDownload, "").OnChange(func() { su.setAutoDownloadPref() })
 					})
 					su.setRow("检查更新", "打开更新窗口", func() {
-						su.plainBtn("检查更新…", checkForUpdates)
+						su.plainBtn("检查更新", checkForUpdates)
 					})
 				})
 				su.setSection("配置文件", func() {
