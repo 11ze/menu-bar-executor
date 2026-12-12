@@ -2,7 +2,7 @@
   "name": "MenuBarExecutor",
   "identifier": "com.wangze.menu-bar-executor",
   "slug": "menu-bar-executor",
-  "version": "1.11.2",
+  "version": "1.12.0",
   "out": "build",
   "updates": {
     "publicKey": "kxRO7rXpdtztPlCQnN44QcT4MN3ceeAFkVENruNqAgI=",
