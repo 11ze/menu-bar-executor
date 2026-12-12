@@ -248,6 +248,21 @@ func TestWorkflowsShareTheSingleCheckEntry(t *testing.T) {
 	}
 }
 
+// TestCheckScriptCallersInstallMygo 盯住「调 check.sh 就得先装 mygo CLI」这件事。
+// check.sh 里要跑 mygo vet，找不到 CLI 直接退出 1；CI 上没人手动装，所以每个
+// 调 check.sh 的 workflow 都得自己装，版本只从 scripts/mygo-version.sh 取。
+func TestCheckScriptCallersInstallMygo(t *testing.T) {
+	for _, path := range workflowFiles(t) {
+		text := readRepo(t, path)
+		if !strings.Contains(text, "scripts/check.sh") {
+			continue
+		}
+		if !strings.Contains(text, "scripts/mygo-version.sh") {
+			t.Errorf("%s 调了 scripts/check.sh 却没按 scripts/mygo-version.sh 装 mygo CLI，会卡在 mygo vet", path)
+		}
+	}
+}
+
 // workflowFiles 返回 .github/workflows 下的 workflow（相对仓库根）。
 func workflowFiles(t *testing.T) []string {
 	t.Helper()

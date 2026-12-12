@@ -30,6 +30,14 @@ jobs:
         with:
           go-version-file: app/go.mod
           cache-dependency-path: app/go.sum
+      # check.sh 里要跑 mygo vet，CI 上没人手动装，所以这里先装。
+      # 版本只从 app/go.mod 推导（scripts/mygo-version.sh），别写死数字：
+      # 定时升级的机器人改不到 .github/workflows/ 下的文件，写死会让升级 push 被拒。
+      - name: Install mygo
+        working-directory: .
+        run: |
+          go install "github.com/egoist/mygo/cmd/mygo@$(./scripts/mygo-version.sh)"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       # 本地与 CI 只跑这一条命令，格式、vet、测试都在 scripts/check.sh 里。
       # 手写第二套步骤会和文档、本地命令漂移。
       - name: Check
