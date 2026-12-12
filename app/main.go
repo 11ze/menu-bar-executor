@@ -68,7 +68,7 @@ type app struct {
 	settingsPath        string
 	historyPath         string
 	shortcutPath        string
-	libraryPath         string
+	windowStates        *windowStates
 	panelHeight         int
 	panelAutoHeight     bool
 	settings            config.Settings
@@ -83,6 +83,11 @@ type app struct {
 	sel     *ui.Signal[string]
 	auto    *ui.Signal[map[string]autoState]
 	handles map[string]*runner.Handle
+
+	// rebuiltQuery 是上次 rebuild 时用的查询。列表会按「原来顶部那一项」保持
+	// 滚动位置，所以结果集变了要判断是不是用户改了查询：只有查询变了才回到
+	// 第一行，配置重载这类重建不动用户的滚动位置。
+	rebuiltQuery string
 
 	input ui.Element
 	field *ui.TextInputElement
@@ -104,15 +109,14 @@ func main() {
 		auto:    ui.NewSignalFunc(map[string]autoState{}, maps.Equal),
 		handles: map[string]*runner.Handle{},
 	}
-	dir := config.DefaultDir()
-	// 测试/灰度用：指定独立配置目录，避免动真实配置。
-	if v := os.Getenv("MBE_CONFIG_DIR"); v != "" {
-		dir = v
-	}
+	dir := configDir()
 	a.settingsPath = filepath.Join(dir, "settings.json")
 	a.historyPath = filepath.Join(dir, "history.json")
 	a.shortcutPath = shortcutPathFor(a.settingsPath)
-	a.libraryPath = libraryPathFor(a.settingsPath)
+	// 窗口几何也放配置目录：面板隐藏时就能落盘，MBE_CONFIG_DIR 一并隔离。
+	// 必须在第一个带 StateKey 的窗口创建之前设好，框架只在首建时读一次。
+	a.windowStates = newWindowStates(filepath.Join(dir, "window-state.json"))
+	mygo.App.SetWindowStateStore(a.windowStates)
 	mygo.App.SetName(appName)
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	mygo.App.OnWindowAllClosed(func() {})
@@ -148,6 +152,19 @@ func main() {
 	}
 }
 
+// configDir 是配置目录，测试和灰度用 MBE_CONFIG_DIR 指到别处。
+// updater 的 updater.json 不在 settings.json 里：插件按 mygo 的用户数据目录
+// （~/Library/Application Support/<app>）存它，所以这里一并指过去，否则测试跑
+// 一次就会在真实配置留下痕迹。
+func configDir() string {
+	dir := config.DefaultDir()
+	if v := os.Getenv("MBE_CONFIG_DIR"); v != "" {
+		dir = v
+		mygo.App.SetPath(mygo.PathUserData, v)
+	}
+	return dir
+}
+
 func (a *app) ready() {
 	defer func() { log.Printf("ready in %dms", time.Since(startTime).Milliseconds()) }()
 	_, statErr := os.Stat(a.settingsPath)
@@ -157,30 +174,30 @@ func (a *app) ready() {
 	a.reconcileLaunchAtLogin()
 	go runner.LoginEnvironment() // 预热 login shell 环境
 
-	// 优先恢复用户上次调整过的尺寸；没有记录时保持按内容自适应高度。
+	// 面板几何（位置+尺寸）归 StateKey 管，这里只给首次启动的默认尺寸。是否
+	// 按内容自适应高度的依据是旧的 paletteResized：拖过尺寸的用户不能被
+	// fitPanelHeight 把高度改回去，没拖过的用户则继续跟着内容长。
 	a.panelHeight = panelHeight
-	width := panelWidth
-	autoHeight := true
-	if size := a.settings.PaletteSize; size != nil && size.Width > 0 && size.Height > 0 {
-		width = min(max(int(size.Width), minWidth), maxWidth)
-		a.panelHeight = min(max(int(size.Height), minHeight), maxHeight)
-		autoHeight = false
-	}
-	a.panelAutoHeight = autoHeight
+	a.panelAutoHeight = !a.settings.PaletteResized
 	a.panel = mygo.NewWindow(mygo.WindowOptions{
 		Title:        appName,
 		Panel:        true,
 		Hidden:       true,
 		Frameless:    true,
 		CornerRadius: 15,
-		Width:        width,
-		Height:       a.panelHeight,
-		MinWidth:     minWidth,
-		MinHeight:    minHeight,
-		MaxWidth:     maxWidth,
-		MaxHeight:    maxHeight,
-		Content:      ui.View(a.view),
-		Opacity:      1,
+		// StateKey 让 mygo 记住面板的位置和用户拖出来的尺寸：移动/改尺寸静置
+		// 300ms 后捕获，窗口关闭与应用退出时写进 window-state.json；屏幕换了
+		// 或位置已不可见时按屏幕工作区适配或回退居中。下面这些尺寸只是首次
+		// 启动（没有记录）时的默认值。
+		StateKey:  paletteStateKey,
+		Width:     panelWidth,
+		Height:    a.panelHeight,
+		MinWidth:  minWidth,
+		MinHeight: minHeight,
+		MaxWidth:  maxWidth,
+		MaxHeight: maxHeight,
+		Content:   ui.View(a.view),
+		Opacity:   1,
 	})
 	a.panel.OnClose(func(e *mygo.CloseEvent) {
 		if a.quitting.Load() {
@@ -190,13 +207,15 @@ func (a *app) ready() {
 		a.hide()
 	})
 	a.panel.OnBlur(func() { a.hide() })
-	// 用户拖动窗口边缘调整高度后，停止按内容自适应，并把新高度记为“当前高度”，
-	// 后续 fitPanelHeight 不再覆盖它（宽度由窗口自身保存）。
+	// 用户拖过窗口边缘后，停止按内容自适应，多出来的高度留给列表；尺寸本身
+	// 由 StateKey 记在 window-state.json，这里只同步内存里的当前高度，并把
+	// 「拖过尺寸」这一位落盘——不落盘的话下次启动又会自适应回内容高度。
 	a.panel.OnResize(func() {
 		_, h := a.panel.Size()
 		if h != a.panelHeight {
 			a.panelAutoHeight = false
 			a.panelHeight = h
+			a.setPanelResized(true)
 		}
 	})
 
@@ -234,15 +253,25 @@ func modelEqual(x, y palette.Model) bool {
 
 // rebuild 按当前查询重建列表模型。
 func (a *app) rebuild() {
-	match := search.Prepare(a.query.Peek()).Matches
+	q := a.query.Peek()
+	// 列表会按「原来顶部那一项」保持位置：搜索把某一组的命令顶到第一行，清空后
+	// 视图就停在那组的组头上，开头几行看不见了。所以查询变了就从第一行走起；
+	// 查询没变的重建（配置重载、命令库保存）不动用户的滚动位置。
+	queryChanged := q != a.rebuiltQuery
+	a.rebuiltQuery = q
+
+	match := search.Prepare(q).Matches
 	visibility := palette.GroupVisibility{
 		HiddenGroups:  a.settings.HiddenGroups,
 		HideUngrouped: a.settings.HideUngrouped,
 	}
 	m := palette.Derive(a.settings.Commands, match, a.settings.GroupOrder, visibility, 0)
 	a.model.Set(m)
-	a.fitPanelHeight(m.Items)
 	a.sel.Set(selectedKey(m))
+	if queryChanged && a.list != nil {
+		a.list.ScrollTo(0, 0)
+	}
+	a.fitPanelHeight(m.Items)
 }
 
 // selectedKey 是列表当前选中行的身份键。键必须取自模型里的那一项：它带着
@@ -331,6 +360,10 @@ func (a *app) view() {
 			a.field.Focus()
 			return
 		}
+		// 没有结果时列表不存在，焦点留在搜索框。
+		if a.list == nil {
+			return
+		}
 		a.tabToList = true
 		a.list.Focus()
 	})
@@ -360,30 +393,35 @@ func (a *app) view() {
 
 	ui.Column().Style(page).DragWindow().Children(func() {
 		ui.Row().Style(header).DragWindow().Children(func() {
-			ui.Icon(searchIcon).Style(searchGlyph)
-			t := ui.TextInput(a.query).Search().
+			// 放大镜和清空按钮都由框架画（SearchField 自带），起始内边距
+			// 28 是为放大镜留的，所以 input 里不要再压左侧内边距。
+			t := ui.SearchField(a.query).
 				Placeholder("搜索命令名称或拼音").
 				OnSubmit(a.executeSelected)
 			t.Label("搜索命令")
-			t.Children(func() { searchClear(a.query) })
 			a.field = t
 			a.input = t.Style(input)
 		})
 		ui.Box().Style(results).Children(func() {
 			items := ui.NewMemoFunc(func() []palette.Item { return a.model.Get().Items }, itemsEqual)
-			a.list = ui.List(items, itemKey, a.row).
-				Select(a.sel).
-				Header(func(it palette.Item) bool { return !it.IsCommand() }).
-				KeepAccent().
-				SelectionColor(s.Transparent).
-				RowStyle(rowStyle).
-				OnActivate(func(it palette.Item) {
-					if it.IsCommand() {
-						a.execute(it.Command)
-					}
-				}).
-				Style(listStyle)
+			// 列表与空态二选一。列表也在 Grow，同时挂着就会先吃掉剩余空间、把
+			// 空态挤到底部；所以结果为空时把它整个摘下来，让空态独占并居中。
+			ui.Show(func() bool { return len(items.Get()) > 0 }, func() {
+				a.list = ui.List(items, itemKey, a.row).
+					Select(a.sel).
+					Header(func(it palette.Item) bool { return !it.IsCommand() }).
+					KeepAccent().
+					SelectionColor(s.Transparent).
+					RowStyle(rowStyle).
+					OnActivate(func(it palette.Item) {
+						if it.IsCommand() {
+							a.execute(it.Command)
+						}
+					}).
+					Style(listStyle)
+			})
 			ui.Show(func() bool { return len(items.Get()) == 0 }, func() {
+				a.list = nil
 				a.emptyState()
 			})
 		})
@@ -536,14 +574,16 @@ func (a *app) row(it palette.Item, r ui.ListRow) {
 				})
 			})
 		})
-		if ui.Current().Modifiers()&ui.Cmd != 0 {
+		// ⌘ 角标要跟着修饰键出现/收起：view body 只跑一次，直接 if 会停在首帧，
+		// 所以读修饰键必须放进会重算的 Show。
+		ui.Show(func() bool { return ui.Current().Modifiers()&ui.Cmd != 0 }, func() {
 			ui.Text(fmt.Sprintf("⌘%d", it.DisplayIndex)).Style(s.Dynamic(func() s.Attr {
 				if r.Selected() {
 					return badgeSelected
 				}
 				return badge
 			}))
-		}
+		})
 	})
 }
 
@@ -561,7 +601,7 @@ func (a *app) move(by int) {
 	}
 	a.model.Set(next)
 	a.sel.Set(selectedKey(next))
-	if idx := next.SelectedIndex; idx >= 0 {
+	if idx := next.SelectedIndex; idx >= 0 && a.list != nil {
 		a.list.ScrollTo(idx, 0)
 	}
 }
@@ -725,7 +765,6 @@ func (a *app) show() {
 	a.rebuild()
 	a.auto.Set(map[string]autoState{})
 	a.cancelAutoCommands()
-	a.position()
 	a.switchInputSource()
 	a.panel.Show()
 	// 设置窗口开着时，普通窗口会盖住非激活面板；显式聚焦面板，确保它浮到最前。
@@ -738,7 +777,7 @@ func (a *app) show() {
 	time.AfterFunc(30*time.Millisecond, func() {
 		// 定时器跑在后台 goroutine：自动执行会改 a.auto / a.handles，必须回 UI 线程。
 		a.onMain(func() {
-			if a.panel.IsVisible() {
+			if panelVisible(a) {
 				a.runAutoCommands()
 			}
 		})
@@ -820,6 +859,36 @@ func selectInputSource(id, action string) {
 	}
 }
 
+func (a *app) focusInput() {
+	if panelVisible(a) {
+		a.input.Focus()
+	}
+}
+
+func (a *app) toggle() {
+	if panelVisible(a) {
+		a.hide()
+	} else {
+		a.show()
+	}
+}
+
+func (a *app) hide() {
+	if !panelVisible(a) {
+		return
+	}
+	a.cancelAutoCommands()
+	// 面板是隐藏而非关闭，框架要等退出才保存窗口几何：这里直接落盘，
+	// 强杀或崩溃也不会丢位置。
+	if a.windowStates != nil {
+		if err := a.windowStates.remember(paletteStateKey, a.panel.Bounds()); err != nil {
+			log.Printf("保存面板位置失败: %v", err)
+		}
+	}
+	// 输入法必须在窗口隐藏之后恢复，顺序的理由见 restoreInputSourceAfter。
+	a.restoreInputSourceAfter(a.panel.Hide)
+}
+
 // applyOnMain 是「有面板就走 UI 线程，没面板就直接执行」的 onMain：
 // 单测里 a.panel 是 nil，onMain 会把回调丢掉，延时的输入法恢复就无从验证。
 func (a *app) applyOnMain(fn func()) {
@@ -830,76 +899,45 @@ func (a *app) applyOnMain(fn func()) {
 	a.onMain(fn)
 }
 
-func (a *app) focusInput() {
-	if a.panel.IsVisible() {
-		a.input.Focus()
-	}
-}
-
-func (a *app) toggle() {
-	if a.panel.IsVisible() {
-		a.hide()
-	} else {
-		a.show()
-	}
-}
-
-func (a *app) hide() {
-	if a.panel == nil || !a.panel.IsVisible() {
+// setPanelResized 记下「用户拖过面板尺寸」这一位：面板默认按内容自适应高度，
+// 拖过之后必须停掉自适应，否则下次启动 fitPanelHeight 会盖掉用户设的高度。
+// 只记这一位，不记尺寸——几何归 window-state.json，记两处就成了两份真相。
+func (a *app) setPanelResized(resized bool) {
+	if a.settings.PaletteResized == resized || a.settingsErr != nil {
 		return
 	}
-	a.cancelAutoCommands()
-	if a.settingsErr != nil {
-		// 旧版在配置损坏时不写盘覆盖；这里同样跳过位置回写。
-		a.restoreInputSourceAfter(a.panel.Hide)
-		return
-	}
-	// 写回位置前先按 mtime 重读：面板开着时用户可能手改了 settings.json，
+	// 写盘前先按 mtime 重读：面板开着时用户可能手改了 settings.json，
 	// 直接拿内存里的旧快照保存会把外部修改覆盖掉。
 	a.reloadSettingsIfChanged()
-	x, y := a.panel.Position()
-	w, h := a.panel.Size()
-	if validPosition(x, y, w, h) {
-		pos := config.Point{X: float64(x), Y: float64(y)}
-		size := config.Size{Width: float64(w), Height: float64(h)}
-		a.settings.PalettePosition = &pos
-		a.settings.PaletteSize = &size
-		// 同步写：异步写用的是关面板那一刻的快照，整文件覆盖会追掉命令库刚保存
-		// 的内容（例如用户刚点完「保存更改」）。两次写现在都排在 UI 线程上。
-		if err := a.saveSettings(a.settings); err != nil {
-			log.Printf("保存面板位置失败: %v", err)
-		}
+	a.settings.PaletteResized = resized
+	// 同步写：异步写用的是调用那一刻的快照，整文件覆盖会追掉命令库刚保存
+	// 的内容（例如用户刚点完「保存更改」）。两次写现在都排在 UI 线程上。
+	if err := a.saveSettings(a.settings); err != nil {
+		log.Printf("保存面板尺寸状态失败: %v", err)
 	}
-	a.restoreInputSourceAfter(a.panel.Hide)
 }
 
-// position 恢复上次位置（与任一屏幕相交才用），否则居中到主屏。
-func (a *app) position() {
-	if p := a.settings.PalettePosition; p != nil {
-		w, h := a.panel.Size()
-		if validPosition(int(p.X), int(p.Y), w, h) {
-			a.panel.SetPosition(int(p.X), int(p.Y))
-			return
-		}
-	}
-	displays := mygo.Screen.Displays()
-	if len(displays) == 0 {
-		a.panel.Center()
+// resetPanelSize 把面板尺寸改回默认，位置留着：用户拖坏了尺寸又没有别的入口
+// 能改回去，只能删 window-state.json。尺寸本身就是「忘掉记忆、重新按内容自适应」。
+func (a *app) resetPanelSize() {
+	if a.panel == nil {
 		return
 	}
-	wa := displays[0].WorkArea
-	w, h := a.panel.Size()
-	a.panel.SetPosition(wa.X+(wa.Width-w)/2, wa.Y+(wa.Height-h)/2)
-}
-
-func validPosition(x, y, w, h int) bool {
-	for _, d := range mygo.Screen.Displays() {
-		f := d.Bounds
-		if x < f.X+f.Width && x+w > f.X && y < f.Y+f.Height && y+h > f.Y {
-			return true
+	b := a.panel.Bounds()
+	a.panel.SetBounds(mygo.Rectangle{X: b.X, Y: b.Y, Width: panelWidth, Height: panelHeight})
+	// SetBounds 会触发 OnResize，那里把自适应关掉并标记「拖过尺寸」；两件事都要
+	// 在它之后再复位一遍，否则重置完等于用户自己又拖了一次。
+	a.panelAutoHeight = true
+	a.panelHeight = panelHeight
+	a.fitPanelHeight(a.model.Peek().Items)
+	if a.windowStates != nil {
+		// 只在内存里改不够：框架那张 map 的值会在退出时覆盖回来，所以这条记录
+		// 也得重写，重启才是默认尺寸。
+		if err := a.windowStates.remember(paletteStateKey, a.panel.Bounds()); err != nil {
+			log.Printf("保存面板尺寸失败: %v", err)
 		}
 	}
-	return false
+	a.setPanelResized(false)
 }
 
 // onMain 在 UI 线程执行 fn 并等它返回。面板的 Content 与信号都活在主线程上，
@@ -979,7 +1017,7 @@ func (a *app) reloadFromDisk() {
 		return
 	}
 	log.Printf("外部配置变更，已自动重载")
-	if a.panel != nil && a.panel.IsVisible() {
+	if panelVisible(a) {
 		a.rebuild()
 	}
 	if su := a.settingsUI; su != nil && su.win != nil && su.win.IsVisible() {
@@ -1034,6 +1072,8 @@ func (a *app) trayMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: click(a.openSettings)},
 		{Label: "执行历史", Accelerator: "CmdOrCtrl+H", Click: click(a.openHistory)},
+		// 面板尺寸是拖出来的，拖坏了没有别的口子能改回去，所以给一项重置。
+		{Label: "重置面板尺寸", Click: click(a.resetPanelSize)},
 		mygo.Separator(),
 		{Label: "检查更新…", Click: click(checkForUpdates)},
 		mygo.Separator(),
@@ -1189,17 +1229,14 @@ var carbonKeys = map[int]string{
 	46: "m", 47: ".",
 }
 
-var searchIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
-
 var (
-	page        = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(colSurface), s.BorderWidth(1), s.BorderColor(colPanelBorder), s.Radius(15))
-	header      = s.Of(s.Direction(s.Horizontal), s.Padding(0, 16, 0, 16), s.Gap(12), s.Align(s.Center), s.Height(48), s.Background(colMaterial))
-	searchGlyph = s.Of(s.FontSize(15), s.Width(16), s.TextColor(colMuted))
-	input       = s.Of(s.Grow(1), s.Height(28), s.FontSize(15), s.PaddingLeft(0), s.PaddingRight(26), s.Background(s.Transparent), s.BorderColor(s.Transparent), s.Focused(s.BorderColor(s.Transparent)))
-	results     = s.Of(s.Grow(1), s.Height(0), s.Overflow(s.Clip))
-	listStyle   = s.Of(s.Grow(1), s.Padding(3, 8), s.Background(s.Transparent))
-	footSpace   = s.Of(s.Height(14), s.Width(s.Fill), s.Background(colSurface))
-	rowStyle    = s.Of(s.Padding(0))
+	page      = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(colSurface), s.BorderWidth(1), s.BorderColor(colPanelBorder), s.Radius(15))
+	header    = s.Of(s.Direction(s.Horizontal), s.Padding(0, 16, 0, 16), s.Gap(12), s.Align(s.Center), s.Height(48), s.Background(colMaterial))
+	input     = s.Of(s.Grow(1), s.Height(28), s.FontSize(15), s.PaddingRight(26), s.Background(s.Transparent), s.BorderColor(s.Transparent), s.Focused(s.BorderColor(s.Transparent)))
+	results   = s.Of(s.Grow(1), s.Height(0), s.Overflow(s.Clip))
+	listStyle = s.Of(s.Grow(1), s.Padding(3, 8), s.Background(s.Transparent))
+	footSpace = s.Of(s.Height(14), s.Width(s.Fill), s.Background(colSurface))
+	rowStyle  = s.Of(s.Padding(0))
 
 	row         = s.Of(s.Direction(s.Horizontal), s.Padding(0, 20, 0, 10), s.Height(36), s.Align(s.Center), s.Radius(7), s.Width(s.Fill))
 	rowSelected = s.Of(row, s.Background(colSelection))
@@ -1227,8 +1264,9 @@ var (
 	groupHeaderRow  = s.Of(s.Direction(s.Horizontal), s.Padding(0, 20, 0, 10), s.Height(30), s.Align(s.Center), s.Gap(10), s.Width(s.Fill), s.Background(colSurface), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colLine))
 	groupHeaderText = s.Of(s.FontSize(10.5), s.FontWeight(600), s.LetterSpacing(0.84), s.TextColor(colMuted))
 
-	emptyBox   = s.Of(s.Grow(1), s.Align(s.Center), s.Direction(s.Vertical), s.Gap(12), s.Padding(24))
-	emptyGlyph = s.Of(s.FontSize(30), s.TextColor(colMuted), s.Opacity(0.55))
+	// 空态占满结果区（列表为空时它独占），Grow + Justify 让它上下居中。
+	emptyBox   = s.Of(s.Grow(1), s.Justify(s.Center), s.Align(s.Center), s.Direction(s.Vertical), s.Gap(10), s.Padding(18))
+	emptyGlyph = s.Of(s.FontSize(24), s.TextColor(colMuted), s.Opacity(0.55))
 	emptyTitle = s.Of(s.FontSize(15), s.FontWeight(500), s.TextColor(colText))
 	emptyDesc  = s.Of(s.FontSize(12), s.TextColor(colMuted), s.TextAlign(s.Center))
 )

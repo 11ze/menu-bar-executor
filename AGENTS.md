@@ -4,8 +4,16 @@
 
 ## 校验与构建
 
-- 校验只跑 `./scripts/check.sh`，CI 跑同一条。
+- 校验只跑 `./scripts/check.sh`，CI 跑同一条。脚本里有 `mygo vet`（原生 UI 检查），所以要先装 mygo CLI：`go install github.com/egoist/mygo/cmd/mygo@<app/go.mod 里的版本>`；没装脚本会报错并给出这条命令。
 - 装到本机用 `./scripts/build-and-run.sh`，加 `--panel` 启动后直接开面板。它会结束在跑的实例，未保存的编辑会丢失。
+
+## 界面
+
+- 有原生用原生：框架（mygo/ui）已经提供的控件和系统能力就直接用，不要自己画。
+  开关用 `ui.Switch(on, label)`，窗口几何用 `WindowOptions.StateKey`，
+  红绿灯用 `TitleBarHidden` + `TrafficLightPosition` 保留原生按钮。
+- 自绘只用于框架确实没有的东西，并且要在注释里写清为什么不给框架做。
+  `ui.SwitchBase` 这类「无外观底座」留给必须换外观的场景。
 
 ## mygo 升级
 

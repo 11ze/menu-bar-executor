@@ -63,7 +63,7 @@ func TestMigrateFakeGroupsM03(t *testing.T) {
 	  ],
 	  "launchAtLogin": true, "autoCheckUpdates": false,
 	  "hiddenGroups": ["工具"], "hideUngrouped": true,
-	  "palettePosition": {"x": 100, "y": 200}, "paletteSize": {"width": 600, "height": 400},
+	  "paletteResized": true,
 	  "groupOrder": ["旧顺序"]
 	}`
 	s := mustDecode(t, raw)
@@ -95,11 +95,8 @@ func TestMigrateFakeGroupsM03(t *testing.T) {
 	if legacy := s.LegacyAutoCheckUpdates(); legacy == nil || *legacy {
 		t.Fatalf("legacy autoCheckUpdates = %v", legacy)
 	}
-	if s.PalettePosition == nil || *s.PalettePosition != (Point{100, 200}) {
-		t.Fatalf("position %+v", s.PalettePosition)
-	}
-	if s.PaletteSize == nil || *s.PaletteSize != (Size{600, 400}) {
-		t.Fatalf("size %+v", s.PaletteSize)
+	if !s.PaletteResized {
+		t.Fatal("paletteResized 应当读成 true")
 	}
 	// 重复 ID 被修复后，第二次迁移不再改动。
 	if Migrate(&s) {
@@ -192,12 +189,22 @@ func TestRealConfigRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(s, back) {
 		t.Fatalf("real config roundtrip differs")
 	}
-	// 旧版能读回的键必须还在（except 省略规则允许的默认值）。
+	// 旧版能读回的键必须还在：源文件里出现的键，编码后不能丢（源文件没有的
+	// 可选键，不能反过来要求写出来）。
 	var generic map[string]any
 	if err := json.Unmarshal(data, &generic); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"commands", "launchAtLogin", "palettePosition", "paletteSize", "groupOrder", "hiddenGroups", "defaultInputSourceID"} {
+	var srcKeys map[string]any
+	if err := json.Unmarshal(raw, &srcKeys); err != nil {
+		t.Fatalf("decode raw keys: %v", err)
+	}
+	for key := range srcKeys {
+		// 这两个不是「读不回来」，是故意不再写回：面板几何归 window-state.json，
+		// palettePosition/paletteSize 已成为废弃字段，写回等于把旧值留成第二份真相。
+		if key == "autoCheckUpdates" || key == "palettePosition" || key == "paletteSize" {
+			continue
+		}
 		if _, ok := generic[key]; !ok {
 			t.Fatalf("lost key %q", key)
 		}
@@ -262,5 +269,30 @@ func TestSaveSettingsKeepsFileMode(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o644 {
 		t.Fatalf("new file mode = %04o, want 0644", got)
+	}
+}
+
+// paletteResized 只在用户拖过面板尺寸后为 true，为 false 时不能写进文件：
+// 它会关掉面板的按内容自适应高度，凭空多出一个键就等于改变了默认行为。
+func TestPaletteResizedOmittedWhenFalse(t *testing.T) {
+	on := mustDecode(t, `{"commands":[],"paletteResized":true}`)
+	data, err := EncodeSettings(on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"paletteResized": true`) {
+		t.Fatalf("拖过尺寸的标记没有写回：%s", data)
+	}
+
+	off := mustDecode(t, `{"commands":[]}`)
+	if off.PaletteResized {
+		t.Fatal("缺省应当是未拖过尺寸")
+	}
+	data, err = EncodeSettings(off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "paletteResized") {
+		t.Fatalf("未拖过尺寸却写了标记：%s", data)
 	}
 }

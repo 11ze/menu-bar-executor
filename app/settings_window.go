@@ -158,9 +158,6 @@ var showSettingsWindow = func(su *settingsUI) {
 		su.refreshHistory()
 	}
 	su.win.Show()
-	if f, ok := loadFrame(su.a.libraryPath); ok {
-		su.win.SetBounds(mygo.Rectangle{X: f.X, Y: f.Y, Width: f.W, Height: f.H})
-	}
 	su.win.Focus()
 }
 
@@ -231,22 +228,24 @@ func (su *settingsUI) build() {
 		su.refreshDirty()
 		return
 	}
-	// 直接带记忆尺寸创建：先建 1080×720 再 SetBounds 会让 mygo 首帧只部分重绘，
-	// 顶部标题栏留白（实测 960×600 时红黄绿圆点和标题消失）。
+	// 窗口几何由 StateKey 记住（window-state.json）：有记录时 mygo 在创建窗口时
+	// 直接用它，不必先建 1080×720 再 SetBounds——那样首帧只部分重绘，顶部标题栏
+	// 留白（实测 960×600 时红黄绿圆点和标题消失）。下面是首次启动的默认尺寸。
 	opts := mygo.WindowOptions{
-		Title:             "MenuBarExecutor",
-		Width:             1080,
-		Height:            720,
-		MinWidth:          960,
-		MinHeight:         600,
-		Hidden:            true,
-		TitleBarStyle:     mygo.TitleBarHidden,
-		HideWindowButtons: true,
-		CornerRadius:      15,
-		Content:           ui.View(su.body),
-	}
-	if f, ok := loadFrame(su.a.libraryPath); ok {
-		opts.Width, opts.Height = f.W, f.H
+		Title:         "MenuBarExecutor",
+		StateKey:      libraryStateKey,
+		Width:         1080,
+		Height:        720,
+		MinWidth:      960,
+		MinHeight:     600,
+		Hidden:        true,
+		TitleBarStyle: mygo.TitleBarHidden,
+		// 用原生红绿灯：关闭/最小化/缩放的行为、图标、悬停符号都归系统，
+		// 只挪到自定义头部里。位置取系统窗口的常态（y 18，圆心 25），别为了
+		// 对齐文字去挪它——它是原生控件，对不齐是自绘头部的事，改头部里的字。
+		TrafficLightPosition: &mygo.Point{X: trafficLightLeft, Y: trafficLightTop},
+		CornerRadius:         15,
+		Content:              ui.View(su.body),
 	}
 	su.win = mygo.NewWindow(opts)
 	su.win.OnClose(su.handleClose)

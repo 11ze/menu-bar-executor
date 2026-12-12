@@ -15,6 +15,14 @@ import (
 	"menubar-executor/internal/history"
 )
 
+// 原生红绿灯的几何：位置写进 WindowOptions（settings_window.go），头部的
+// 排版得对上它。圆点直径 14pt，所以圆心在 trafficLightTop + trafficLightRadius。
+const (
+	trafficLightLeft   = 20
+	trafficLightTop    = 18
+	trafficLightRadius = 7
+)
+
 var (
 	libHeader       = style.Of(style.Direction(style.Horizontal), style.Padding(0, 18), style.Height(55), style.Align(style.Center), style.Gap(12), style.Background(colMaterial))
 	libTitle        = style.Of(style.FontSize(12.5), style.FontWeight(600), style.TextColor(colText))
@@ -241,11 +249,9 @@ func (su *settingsUI) requestClose() {
 		default:
 			return
 		}
-		saveFrame(su.a.libraryPath, su.win.Bounds())
 		su.win.Hide()
 		return
 	}
-	saveFrame(su.a.libraryPath, su.win.Bounds())
 	su.win.Hide()
 }
 
@@ -717,37 +723,13 @@ func (su *settingsUI) inspectorFor(c *commandCard) {
 }
 
 func (su *settingsUI) optionRow(sig *ui.Signal[bool], label, hint string) {
-	// 整行可点：旧版 SwiftUI Toggle 允许点标签切换；mygo 的 Switch 命中区只有
-	// 36×20 的轨道，实测点击容易落空，所以自绘胶囊并把切换挂在整行上。
-	var pill ui.Element
-	draw := func(p *ui.Painter, r ui.Rect) {
-		track := colSwitchOff
-		if sig.Peek() {
-			track = colAccent
+	// 用原生 Switch：轨道、滑块动画、焦点圈、空格切换、读屏的 switch role
+	// 都是框架的，外观跟系统的开关一致，不必自己画。
+	ui.Row().Style(libOptionRow).Children(func() {
+		ui.Switch(sig, label).Style(style.Of(style.FontSize(11.5), style.TextColor(colText)))
+		if hint != "" {
+			ui.Text(hint).Style(style.Of(style.FontSize(10), style.TextColor(colMuted)))
 		}
-		p.Fill(r, track, r.H/2)
-		knob := float32(16)
-		x := r.X + 2
-		if sig.Peek() {
-			x = r.X + r.W - knob - 2
-		}
-		p.Fill(ui.Rect{X: x, Y: r.Y + (r.H-knob)/2, W: knob, H: knob}, colWhite, knob/2)
-	}
-	ui.Row().Style(libOptionRow).OnClick(func() {
-		sig.Set(!sig.Peek())
-	}).Children(func() {
-		pill = ui.Box().Style(style.Of(style.Width(36), style.Height(20), style.NoShrink(true)))
-		pill = pill.Draw(draw)
-		ui.Row().Style(style.Of(style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(6))).Children(func() {
-			ui.Text(label).Style(style.Of(style.FontSize(11.5), style.TextColor(colText)))
-			if hint != "" {
-				ui.Text(hint).Style(style.Of(style.FontSize(10), style.TextColor(colMuted)))
-			}
-		})
-	})
-	ui.Effect(func() {
-		sig.Get()
-		pill.Repaint()
 	})
 }
 
@@ -842,7 +824,8 @@ func (su *settingsUI) setRow(title, hint string, control func()) {
 }
 
 func (su *settingsUI) historyRoute() {
-	recs := su.records.Get()
+	// 记录会变（执行完、清空），这里不能取快照：列表和空态都通过 recs 读信号。
+	recs := func() []history.Record { return su.records.Get() }
 	hint := "最近 100 条 · 自动执行不计入"
 	clear := func() {
 		res, err := mygo.Dialog.Message(mygo.MessageOptions{
@@ -879,7 +862,7 @@ func (su *settingsUI) historyRoute() {
 				})
 			})
 			ui.Box().Style(style.Of(style.Grow(1), style.Height(0))).Children(func() {
-				items := ui.NewMemoFunc(func() []history.Record { return recs }, recordsEqual)
+				items := ui.NewMemoFunc(recs, recordsEqual)
 				ui.List(items, func(r history.Record) string { return r.ID }, func(r history.Record, row ui.ListRow) {
 					su.histRow(r, row)
 				}).Select(su.histSel).
@@ -887,7 +870,7 @@ func (su *settingsUI) historyRoute() {
 					RowStyle(style.Of(style.Padding(0))).
 					OnActivate(func(r history.Record) { su.histSel.Set(r.ID) }).
 					Style(style.Of(style.Grow(1)))
-				ui.Show(func() bool { return len(recs) == 0 }, func() {
+				ui.Show(func() bool { return len(recs()) == 0 }, func() {
 					ui.Text("暂无执行记录。").Style(style.Of(style.FontSize(12), style.TextColor(colMuted), style.Padding(16)))
 				})
 			})
@@ -943,12 +926,15 @@ func (su *settingsUI) histDetail() {
 			ui.Text("手动执行的命令会记录时间、原文、成败与输出。").Style(style.Of(style.FontSize(11), style.TextColor(colMuted)))
 		})
 	})
-	for _, rec := range su.records.Get() {
-		rec := rec
-		ui.Show(func() bool { return su.histSel.Get() == rec.ID }, func() {
-			su.histDetailFor(rec)
-		})
-	}
+	// 记录会变（执行完、清空）：view body 只跑一次，放进 Dynamic 才会重建。
+	ui.Dynamic(func() {
+		for _, rec := range su.records.Get() {
+			rec := rec
+			ui.Show(func() bool { return su.histSel.Get() == rec.ID }, func() {
+				su.histDetailFor(rec)
+			})
+		}
+	})
 }
 
 func (su *settingsUI) histDetailFor(rec history.Record) {

@@ -53,8 +53,15 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "version=$(sed -n 's/.*egoist\/mygo v\([^ ]*\).*/\1/p' app/go.mod | head -1)" >> "$GITHUB_OUTPUT"
+            echo "version=$(./scripts/mygo-version.sh | sed 's/^v//')" >> "$GITHUB_OUTPUT"
           fi
+
+      # check.sh 要 mygo CLI（跑 mygo vet）。按 bump 之后的 go.mod 版本装，
+      # 校验用的就是刚升上去的那一版规则。
+      - name: Install mygo
+        if: steps.bump.outputs.changed == 'true'
+        run: |
+          go install "github.com/egoist/mygo/cmd/mygo@$(./scripts/mygo-version.sh)"
 
       - name: Check
         if: steps.bump.outputs.changed == 'true'

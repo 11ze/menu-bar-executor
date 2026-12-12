@@ -95,18 +95,17 @@ func UnmarshalCommand(data []byte) (Command, error) {
 	return c, nil
 }
 
-// Point / Size 对应 palettePosition / paletteSize 的对象格式。
-type Point struct{ X, Y float64 }
-type Size struct{ Width, Height float64 }
-
+// Settings 对应 Sources/App/AppSettings.swift。
 // Settings 对应 Sources/App/AppSettings.swift。
 //
 // 更新偏好（自动检查、跳过版本、上次检查时间）现在归 mygo 的 updater 插件，
 // 存在它自己的 updater.json 里；这里只留一次性迁移用的标记和旧值。
 type Settings struct {
-	Commands           []Command
-	PalettePosition    *Point
-	PaletteSize        *Size
+	Commands []Command
+	// PaletteResized 记「用户拖过面板尺寸」这一位：面板默认按内容自适应高度，
+	// 拖过之后要停掉自适应，否则下次启动 fitPanelHeight 会把用户设的高度改回去。
+	// 尺寸和位置本身不在这里——几何归 window-state.json（见 windowstate.go）。
+	PaletteResized     bool
 	DefaultInputSource *string
 	LaunchAtLogin      bool
 	GroupOrder         []string
@@ -192,19 +191,10 @@ func DecodeSettings(data []byte) (Settings, error) {
 			return Settings{}, fmt.Errorf("hideUngrouped: %w", err)
 		}
 	}
-	if v, ok := raw["palettePosition"]; ok {
-		var p struct{ X, Y float64 }
-		if err := json.Unmarshal(v, &p); err != nil {
-			return Settings{}, fmt.Errorf("palettePosition: %w", err)
+	if v, ok := raw["paletteResized"]; ok {
+		if err := json.Unmarshal(v, &s.PaletteResized); err != nil {
+			return Settings{}, fmt.Errorf("paletteResized: %w", err)
 		}
-		s.PalettePosition = &Point{X: p.X, Y: p.Y}
-	}
-	if v, ok := raw["paletteSize"]; ok {
-		var z struct{ Width, Height float64 }
-		if err := json.Unmarshal(v, &z); err != nil {
-			return Settings{}, fmt.Errorf("paletteSize: %w", err)
-		}
-		s.PaletteSize = &Size{Width: z.Width, Height: z.Height}
 	}
 	return s, nil
 }
@@ -212,14 +202,6 @@ func DecodeSettings(data []byte) (Settings, error) {
 // EncodeSettings 复刻旧版 Encoder 的省略规则：hiddenGroups 空、hideUngrouped false、
 // groupOrder 为 nil、未完成更新偏好迁移时不写。输出排序键 + 2 空格缩进。
 func EncodeSettings(s Settings) ([]byte, error) {
-	type pointJSON struct {
-		X float64 `json:"x"`
-		Y float64 `json:"y"`
-	}
-	type sizeJSON struct {
-		Width  float64 `json:"width"`
-		Height float64 `json:"height"`
-	}
 	m := map[string]any{
 		"commands":      s.Commands,
 		"launchAtLogin": s.LaunchAtLogin,
@@ -242,11 +224,8 @@ func EncodeSettings(s Settings) ([]byte, error) {
 	if s.HideUngrouped {
 		m["hideUngrouped"] = true
 	}
-	if s.PalettePosition != nil {
-		m["palettePosition"] = pointJSON{X: s.PalettePosition.X, Y: s.PalettePosition.Y}
-	}
-	if s.PaletteSize != nil {
-		m["paletteSize"] = sizeJSON{Width: s.PaletteSize.Width, Height: s.PaletteSize.Height}
+	if s.PaletteResized {
+		m["paletteResized"] = true
 	}
 	var buf strings.Builder
 	enc := json.NewEncoder(&buf)

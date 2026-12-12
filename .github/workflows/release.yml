@@ -56,20 +56,21 @@ jobs:
       # mygo 的版本只从 app/go.mod 推导，这里不写死数字。
       # 原因：GITHUB_TOKEN 没有 workflows 作用域，定时升级的机器人无法推送
       # 对 .github/workflows/ 下文件的改动；写死在这里会让自动升级的 push 被拒。
+      # 版本解析在 scripts/mygo-version.sh，和 check.sh、bump-mygo.yml 共用一处。
       - name: Install mygo
         run: |
-          version=$(sed -n 's/.*egoist\/mygo v\([^ ]*\).*/\1/p' app/go.mod | head -1)
-          go install "github.com/egoist/mygo/cmd/mygo@v${version}"
+          go install "github.com/egoist/mygo/cmd/mygo@$(./scripts/mygo-version.sh)"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Version matches tag
         run: ./scripts/check-version.sh --require-tag
 
-      - name: Vet and test
-        working-directory: app
-        run: |
-          go vet ./...
-          MBE_CONFIG_DIR="$RUNNER_TEMP/mbe-ci" go test ./... -count=1
+      - name: Check
+        env:
+          MBE_CONFIG_DIR: ${{ runner.temp }}/mbe-ci
+        # 与本地同一条命令：格式、go vet、mygo vet、测试都在脚本里，CI 不再自己拼。
+        # mygo 由上面的 Install mygo 装进 PATH。
+        run: ./scripts/check.sh
 
       # package.sh 见不到私钥就不出更新归档，看起来又是「构建成功」，所以先卡一道。
       - name: Check update signing secret

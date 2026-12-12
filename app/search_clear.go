@@ -7,6 +7,10 @@ import (
 
 // searchClear 在输入框内部右侧放一个清空按钮：有内容才出现，点了清空并保持焦点。
 // 绝对定位不占文本宽度，出现或隐藏时输入的文字不会左右跳。
+//
+// 面板的搜索框已改用原生 ui.SearchField（放大镜和清空按钮都由框架画），
+// 这里只给命令库的搜索框用：它要动态占位，框架的 SearchField 固定占位
+// 为「Search」，还不支持换。
 func searchClear(query *ui.Signal[string]) {
 	ui.Show(func() bool { return query.Get() != "" }, func() {
 		ui.Box().Style(style.Of(

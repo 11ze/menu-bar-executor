@@ -15,13 +15,13 @@ macOS 菜单栏命令执行器，Go 和 mygo 实现。用户说明见根 README�
 cd app && MBE_CONFIG_DIR=/tmp/mbe-golden go test ./...   # 只跑测试，不碰真实配置
 ```
 
-`MBE_CONFIG_DIR` 换一个配置目录，测试和灰度都用它，默认 `~/.config/menu-bar-executor`。
+`MBE_CONFIG_DIR` 换一个配置目录，测试和灰度都用它，默认 `~/.config/menu-bar-executor`。它同时接管 mygo 的用户数据目录，所以 updater 插件的 `updater.json`（更新偏好）也落在里面，不会写 `~/Library/Application Support/MenuBarExecutor`。
 
 ## 与旧版的差异
 
 早期 Swift 版已删除，行为以代码和测试为准。下面几条是有意的，不要按旧版改回去。
 
-- 无淡入动画。⌘N 徽标常显，因为 mygo 没有可靠的修饰键按压监听。
+- 无淡入动画。⌘N 徽标只在按住 ⌘ 时显示（`ui.Show` 里读 `ui.Current().Modifiers()`），因为 view body 只跑一次，直接 `if` 会停在首帧。
 - 没有 hover 弹层，试跑在检查器底栏，结果是带复制按钮的原生弹窗。
 - 分组标题有下边线并滚动吸附。搜索跟随侧栏范围。× 清空与重开都清空搜索，这也是新版行为。
 

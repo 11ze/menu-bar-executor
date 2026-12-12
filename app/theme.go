@@ -30,7 +30,6 @@ var (
 	colPanelBorder = style.LightDark(style.RGB(211, 213, 216), style.RGB(58, 60, 64))
 )
 
-var colSwitchOff = style.LightDark(style.RGB(0xd8, 0xdc, 0xe2), style.RGB(0x4a, 0x4d, 0x55))
 var colWhite = style.RGB(255, 255, 255)
 
 // insetFocusThemes 是命令库窗口的主题：内嵌焦点环，其余照 mygo 默认跟随系统偏好。
