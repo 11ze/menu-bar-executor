@@ -58,11 +58,11 @@
 go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.11
 git clone https://github.com/11ze/menu-bar-executor.git
 cd menu-bar-executor
-./scripts/build-and-run.sh          # 构建、装进 ~/Applications 并启动
+./scripts/build-and-run.sh          # 构建到 /tmp/mbe-build 直接启动，不安装
 ./scripts/build-and-run.sh --panel  # 启动后直接打开命令面板
 ```
 
-脚本会结束在跑的实例，未保存的编辑会丢失。只构建不安装，用 `cd app && mygo build -o /tmp/mbe-build`。本机出发布包与自更新文件，用 `./scripts/package.sh`，要签名私钥，细节见 `AGENTS.md`。
+这条命令只做本地试跑，不往 `/Applications` 或 `~/Applications` 装任何东西；日常使用请装 dmg 里的版本。同一个 bundle id 只能有一个实例，脚本会先结束正在运行的 MenuBarExecutor（包括 `/Applications` 里的日常版本），未保存的编辑会丢失，试跑完回日常版要自己重新打开它。本机出发布包与自更新文件，用 `./scripts/package.sh`，要签名私钥，细节见 `AGENTS.md`。
 
 改动后跑 `./scripts/check.sh`，CI 跑同一条。
 

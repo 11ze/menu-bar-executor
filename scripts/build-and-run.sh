@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# 构建 MenuBarExecutor：先停掉在跑的实例，再构建、安装到 ~/Applications 并启动。
+# 构建 MenuBarExecutor 并从构建目录 /tmp/mbe-build 里直接启动，只用于本地试跑。
+# 不往 /Applications、~/Applications 装任何东西；日常使用请装 dmg 里的版本。
+# 同一个 bundle id 只能有一个实例，脚本会先结束正在运行的 MenuBarExecutor，
+# 包括装在 /Applications 的日常版本；试跑结束要回日常版，自己重新打开它。
 # 启动成功、参数送到应用后脚本即退出，不在终端里常驻。
 # 用法：
 #   ./scripts/build-and-run.sh            # 启动后打开设置窗口
@@ -17,14 +20,9 @@ esac
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="$ROOT/app"
 BUILD_DIR="/tmp/mbe-build"
-TARGET="$HOME/Applications/MenuBarExecutor.app"
-BACKUP="/tmp/MenuBarExecutor.app.bak"
 BIN_NAME="MenuBarExecutor"
 APP_NAME="MenuBarExecutor"
 BUNDLE_ID="com.wangze.menu-bar-executor"
-BIN="$TARGET/Contents/MacOS/$BIN_NAME"
-# 任意路径下的实例都算旧实例：~/Applications、/tmp/mbe-build、仓库里的构建产物。
-APP_PATTERN="/$BIN_NAME.app/Contents/MacOS/$BIN_NAME"
 
 MODE="--settings"
 if [[ "${1:-}" == "--panel" ]]; then
@@ -50,6 +48,10 @@ case "$(uname -m)" in
   arm64) BUILD_TRIPLE="darwin-arm64" ;;
   *) BUILD_TRIPLE="darwin-amd64" ;;
 esac
+
+# 任意路径下的实例都算旧实例：日常安装的、/tmp/mbe-build 里的、仓库里的构建产物。
+# 同一个 bundle id 共用一把单实例锁和一个 socket，留着旧实例新实例就起不来。
+APP_PATTERN="/$BIN_NAME.app/Contents/MacOS/$BIN_NAME"
 
 running() {
   pgrep -f "$APP_PATTERN" >/dev/null 2>&1
@@ -81,29 +83,21 @@ stop_running() {
   return 0
 }
 
-# 停掉旧实例后如果构建失败，就把旧版本重新拉起来，别让应用停在"被脚本杀掉"的状态。
-RESTORE=0
-abort() {
-  echo "$1" >&2
-  if [[ "$RESTORE" == "1" && -d "$TARGET" ]]; then
-    echo "==> 恢复旧版本运行" >&2
-    open "$TARGET" >/dev/null 2>&1 || true
-  fi
-  exit 1
-}
-
-# 先停旧实例：它会占着 ~/Applications 里的 bundle 和单实例锁，留着会影响安装和新实例启动。
-if running; then
-  if ! stop_running; then
+stop_or_die() {
+  if running && ! stop_running; then
     echo "错误：MenuBarExecutor 进程杀不掉，先手动结束再重试" >&2
     exit 1
   fi
-  RESTORE=1
-fi
+}
+
+abort() {
+  echo "$1" >&2
+  exit 1
+}
 
 echo "==> 构建到 $BUILD_DIR"
 rm -rf "$BUILD_DIR"
-# -skip-dmg：日常构建不需要磁盘镜像，省掉约 4 秒的 dmg 打包。
+# -skip-dmg：试跑不需要磁盘镜像，省掉约 4 秒的 dmg 打包。
 if ! (cd "$APP_DIR" && "$MYGO" build -skip-dmg -o "$BUILD_DIR"); then
   abort "构建失败"
 fi
@@ -116,31 +110,10 @@ echo "==> 校验签名"
 if ! codesign --verify --deep --strict "$NEW_APP"; then
   abort "签名校验失败"
 fi
+BIN="$NEW_APP/Contents/MacOS/$BIN_NAME"
 
-# 安装前再确认一次：构建期间可能又有人把应用打开。
-if running; then
-  if ! stop_running; then
-    abort "错误：MenuBarExecutor 进程杀不掉，先手动结束再重试"
-  fi
-  RESTORE=1
-fi
-
-if [[ -d "$TARGET" ]]; then
-  echo "==> 备份旧版本到 $BACKUP"
-  rm -rf "$BACKUP"
-  mv "$TARGET" "$BACKUP"
-fi
-
-echo "==> 安装到 $TARGET"
-if ! mv "$NEW_APP" "$TARGET"; then
-  # 安装失败时把备份放回去，再让 abort 把旧版本拉起来。
-  if [[ ! -d "$TARGET" && -d "$BACKUP" ]]; then
-    mv "$BACKUP" "$TARGET" || true
-  fi
-  abort "安装失败：$TARGET"
-fi
-# 新版本已经就位，之后失败就不该再拉起旧版本了。
-RESTORE=0
+# 构建期间可能有人又把应用打开了，启动前再收一次。
+stop_or_die
 
 # 第二实例通过这个 socket 把参数交给第一实例（mygo 的单实例机制）。
 # 旧实例已退出，残留的 socket 文件会让"就绪"判断失真，先清掉。
@@ -165,8 +138,8 @@ if [[ -n "$SOCK" ]]; then
   rm -f "$SOCK"
 fi
 
-echo "==> 启动"
-open "$TARGET"
+echo "==> 启动 $NEW_APP"
+open "$NEW_APP"
 
 # 等第一实例建好单实例 socket：ready 之后再发参数，否则第二实例会自己抢锁常驻。
 ready() {
@@ -181,7 +154,7 @@ if [[ -n "$SOCK" ]]; then
 fi
 
 if ! running; then
-  abort "启动失败：$TARGET 没有运行"
+  abort "启动失败：$NEW_APP 没有运行"
 fi
 
 # 把参数交给第一实例。转发成功的进程会立刻退出；万一它抢到了锁自己跑起来，
@@ -204,10 +177,10 @@ fi
 
 for _ in 1 2 3; do
   if send_mode; then
-    echo "完成：${TARGET}（${MODE}）"
+    echo "完成：${NEW_APP}（${MODE}）"
     exit 0
   fi
   sleep 0.2
 done
 
-echo "完成：${TARGET}（应用已启动，但 $MODE 没送到，请手动打开）" >&2
+echo "完成：${NEW_APP}（应用已启动，但 $MODE 没送到，请手动打开）" >&2
