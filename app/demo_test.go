@@ -34,9 +34,9 @@ const (
 	demoScale = 2
 	// 视频画布是固定的：render 的尺寸按合成定，不能逐帧变，因此这里用
 	// 面板在「全量列表」时的高度。算法同 fitPanelHeight：
-	// 64 固定 + 6 列表内边距 + 30 组头 ×2 + 36 行 ×5。
+	// 56 固定 + 16 列表内边距 + 24 首组头 + 36 次组头 + 40 行 ×5。
 	demoWidthDIP  = panelWidth
-	demoHeightDIP = 310
+	demoHeightDIP = 332
 	// demoCaptionH 是画布底部字幕栏的高度（DIP），含 1 DIP 分隔线。
 	demoCaptionH = 46
 )
@@ -197,7 +197,7 @@ func demoComposition(a *app, script []demoFrame) render.Composition {
 		FPS:    demoFPS,
 		Frames: len(script),
 		// 背景用面板底色：圆角外侧与面板同色，深浅色下都不留白边或黑角。
-		Background: colSurface,
+		Background: colPanelSurface,
 		View: func(f render.Frame) {
 			ui.WatchFunc(func() int { return f.Index() }, func(cur, _ int) {
 				if cur >= 0 && cur < len(script) {
@@ -222,7 +222,7 @@ var (
 	demoFill        = s.Of(s.Width(s.Fill))
 	demoPanelBox    = s.Of(s.Width(s.Fill), s.Height(demoHeightDIP))
 	demoCaptionRule = s.Of(s.Width(s.Fill), s.Height(1), s.Background(colLine))
-	demoCaptionBar  = s.Of(s.Width(s.Fill), s.Height(demoCaptionH-1), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Background(colSurface))
+	demoCaptionBar  = s.Of(s.Width(s.Fill), s.Height(demoCaptionH-1), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Background(colPanelSurface))
 	demoCaptionText = s.Of(s.FontSize(13), s.SingleLine(true), s.TextColor(colText))
 )
 

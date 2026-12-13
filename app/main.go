@@ -37,7 +37,7 @@ var trayIconPNG []byte
 
 const (
 	panelWidth  = 640
-	panelHeight = 434
+	panelHeight = 420
 	minWidth    = 360
 	minHeight   = 250
 	maxWidth    = 800
@@ -47,6 +47,23 @@ const (
 	appName     = "MenuBarExecutor"
 	oldBundleID = "com.cai.menu-bar-executor"
 )
+
+// statusPillTheme 收束状态药丸的四件结伴样式，避免在成功/失败分支里重复切换。
+type statusPillTheme struct {
+	pill, dot, text, icon s.Attr
+}
+
+func pillThemeFor(failed bool) statusPillTheme {
+	if failed {
+		return statusPillThemeErr
+	}
+	return statusPillThemeOk
+}
+
+// copyToClipboard 抽成包级变量，便于测试拦截自动执行状态药丸的复制行为。
+var copyToClipboard = func(text string) {
+	_ = mygo.Clipboard.Write(transfer.TextData(text))
+}
 
 type autoState struct {
 	Loading bool
@@ -184,7 +201,9 @@ func (a *app) ready() {
 		Panel:        true,
 		Hidden:       true,
 		Frameless:    true,
-		CornerRadius: 15,
+		Vibrancy:     mygo.VibrancyGlass,
+		VibrancyTint: "light-dark(rgba(250, 251, 253, 0.52), rgba(24, 26, 33, 0.56))",
+		CornerRadius: 16,
 		// StateKey 让 mygo 记住面板的位置和用户拖出来的尺寸：移动/改尺寸静置
 		// 300ms 后捕获，窗口关闭与应用退出时写进 window-state.json；屏幕换了
 		// 或位置已不可见时按屏幕工作区适配或回退居中。下面这些尺寸只是首次
@@ -284,34 +303,36 @@ func selectedKey(m palette.Model) string {
 	return itemKey(m.Items[m.SelectedIndex])
 }
 
-// fitPanelHeight 对齐旧版 fitContent：64 固定高度（头部 48 + 底部留白 14 + 边框 2）
-// + 行高（组头 30、命令 36）与列表内边距 6，列表上限 410，面板下限 250。
+// fitPanelHeight 按内容自适应高度：固定 56（头部 54 + 边框 2）+ 列表上下内边距 16
+// + 行高（首组头 24、后续组头 36、命令行 38 + 2pt 间距），列表上限 420，面板下限 250。
 func (a *app) fitPanelHeight(items []palette.Item) {
 	if a.panel == nil || !a.panelAutoHeight {
 		return
 	}
 	const (
-		fixed = 64
-		rowH  = 36
+		fixed = 56
+		rowH  = 40
 	)
-	listH := 6
+	listH := 16
 	if len(items) == 0 {
-		listH = 160
+		listH = 210
 	} else {
-		for _, it := range items {
+		for i, it := range items {
 			if it.IsCommand() {
 				listH += rowH
+			} else if i == 0 {
+				listH += 24
 			} else {
-				listH += 30
+				listH += 36
 			}
 		}
 	}
-	if listH > 410 {
-		listH = 410
+	if listH > 420 {
+		listH = 420
 	}
 	h := fixed + listH
-	if h < 250 {
-		h = 250
+	if h < minHeight {
+		h = minHeight
 	}
 	// 不能在 UI 线程调用 Size()（内部同步调度会自锁）：高度自己记，
 	// 宽度读窗口当前值，避免把用户拉伸过的宽度重置回默认。
@@ -391,8 +412,63 @@ func (a *app) view() {
 		})
 	}
 
-	ui.Column().Style(page).DragWindow().Children(func() {
-		ui.Row().Style(header).DragWindow().Children(func() {
+	copiedID := ui.NewSignal("")
+	// 分类行不走粘性段头（避免在液态玻璃上叠出实底横条）：列表获焦后用方向键
+	// 走到 "h:..." 时按移动方向自动越过分组头，走到普通命令行时同步 model 选中下标。
+	ui.Watch(a.sel.Get, func(cur, _ string) {
+		m := a.model.Peek()
+		if cur == "" || cur == selectedKey(m) {
+			return
+		}
+		idx := -1
+		for i, it := range m.Items {
+			if itemKey(it) == cur {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return
+		}
+		if m.Items[idx].IsCommand() {
+			a.model.Set(m.UpdatingSelectedIndex(idx))
+			return
+		}
+		if idx > m.SelectedIndex {
+			if next, ok := m.MovedDown(); ok {
+				a.model.Set(next)
+				a.sel.Set(selectedKey(next))
+				return
+			}
+		} else {
+			if next, ok := m.MovedUp(); ok {
+				a.model.Set(next)
+				a.sel.Set(selectedKey(next))
+				return
+			}
+		}
+		a.sel.Set(selectedKey(m))
+	})
+	pageSurface := s.Dynamic(func() s.Attr {
+		if c.Vibrancy().Get() {
+			// 原生 Liquid Glass 上叠一层柔和磨砂薄幕：保住折射与高光边，同时压住底层窗口干扰。
+			return s.Of(s.Background(colPanelGlass), s.BorderWidth(0))
+		}
+		return s.Of(
+			s.Background(colPanelSurface),
+			s.BorderWidth(1), s.BorderColor(colPanelBorder),
+			s.Shadow(s.BoxShadow{Y: 1, Color: colPanelRim, Inset: true}),
+		)
+	})
+	headerBg := s.Dynamic(func() s.Attr {
+		if c.Vibrancy().Get() {
+			return s.Background(colPanelHeaderGlass)
+		}
+		return s.Background(colPanelHeader)
+	})
+
+	ui.Column().Style(page, pageSurface).DragWindow().Children(func() {
+		ui.Row().Style(header, headerBg).DragWindow().Children(func() {
 			// 放大镜和清空按钮都由框架画（SearchField 自带），起始内边距
 			// 28 是为放大镜留的，所以 input 里不要再压左侧内边距。
 			t := ui.SearchField(a.query).
@@ -407,9 +483,10 @@ func (a *app) view() {
 			// 列表与空态二选一。列表也在 Grow，同时挂着就会先吃掉剩余空间、把
 			// 空态挤到底部；所以结果为空时把它整个摘下来，让空态独占并居中。
 			ui.Show(func() bool { return len(items.Get()) > 0 }, func() {
-				a.list = ui.List(items, itemKey, a.row).
+				a.list = ui.List(items, itemKey, func(it palette.Item, r ui.ListRow) {
+					a.row(it, r, copiedID)
+				}).
 					Select(a.sel).
-					Header(func(it palette.Item) bool { return !it.IsCommand() }).
 					KeepAccent().
 					SelectionColor(s.Transparent).
 					RowStyle(rowStyle).
@@ -425,7 +502,6 @@ func (a *app) view() {
 				a.emptyState()
 			})
 		})
-		ui.Row().Style(footSpace).DragWindow()
 	})
 
 }
@@ -435,52 +511,62 @@ func (a *app) emptyState() {
 	searching := strings.TrimSpace(a.query.Peek()) != ""
 	hasAny := len(a.settings.Commands) > 0
 	allHidden := !searching && hasAny
+	icon := iconTerminal
 	title, desc, action := "还没有命令", "添加一条常用命令，随时呼出执行。", "添加命令"
 	switch {
 	case searching:
+		icon = iconSearch
 		title, desc, action = "没有匹配的命令", "试试其他名称，或清空搜索。", "清空搜索"
 	case allHidden:
 		// 隐藏命令只能在命令库里恢复（设置页没有显隐控件），文案与去向都对齐旧版。
+		icon = iconEyeOff
 		title, desc, action = "所有命令均已隐藏", "可在命令库中恢复显示分组或命令，隐藏的自动执行命令不会运行。", "打开命令库"
 	}
+	onClick := func() {
+		switch {
+		case searching:
+			a.query.Set("")
+		case allHidden:
+			a.openCommandLibrary()
+		default:
+			a.openCommandLibrary()
+			if a.settingsUI != nil {
+				a.settingsUI.addCommand()
+			}
+		}
+	}
 	ui.Column().Style(emptyBox).Children(func() {
-		ui.Text("›_").Style(emptyGlyph)
+		ui.Box().Style(emptyIconWell).Children(func() {
+			ui.Icon(icon).Style(emptyGlyph)
+		})
 		ui.Text(title).Style(emptyTitle)
 		ui.Text(desc).Style(emptyDesc)
-		ui.Button(action).OnClick(func() {
-			switch {
-			case searching:
-				a.query.Set("")
-			case allHidden:
-				a.openCommandLibrary()
-			default:
-				a.openCommandLibrary()
-				if a.settingsUI != nil {
-					a.settingsUI.addCommand()
-				}
-			}
-		})
+		if !searching && !allHidden {
+			ui.PrimaryButton(action).OnClick(onClick)
+		} else {
+			ui.Button(action).OnClick(onClick)
+		}
 	})
 }
 
-// nameRuns 渲染命中高亮：把名称按命中区间拆成多段文本。
-func (a *app) nameRuns(commandName string, selected bool) {
+// nameRuns 渲染命中高亮：把名称按命中区间拆成多段文本，选中态字重随行选择响应式更新。
+func (a *app) nameRuns(commandName string, selected func() bool) {
+	base := s.Dynamic(func() s.Attr {
+		if selected() {
+			return selName
+		}
+		return name
+	})
 	q := strings.TrimSpace(a.query.Peek())
 	if q == "" {
-		ui.Text(commandName).Style(name)
+		ui.Text(commandName).Style(base)
 		return
 	}
 	ranges := search.Prepare(q).Ranges(commandName)
 	runes := []rune(commandName)
 	if len(ranges) == 0 || len(runes) == 0 {
-		ui.Text(commandName).Style(name)
+		ui.Text(commandName).Style(base)
 		return
-	}
-	base := name
-	hit := nameHit
-	if selected {
-		base = selName
-		hit = selNameHit
 	}
 	ui.Row().Style(nameRow).Children(func() {
 		last := 0
@@ -496,7 +582,7 @@ func (a *app) nameRuns(commandName string, selected bool) {
 				ui.Text(string(runes[last:start])).Style(base)
 			}
 			if end > start {
-				ui.Text(string(runes[start:end])).Style(hit)
+				ui.Text(string(runes[start:end])).Style(nameHit)
 			}
 			last = end
 		}
@@ -506,15 +592,25 @@ func (a *app) nameRuns(commandName string, selected bool) {
 	})
 }
 
-func (a *app) row(it palette.Item, r ui.ListRow) {
+func (a *app) row(it palette.Item, r ui.ListRow, copiedID *ui.Signal[string]) {
+	c := ui.Current()
 	if !it.IsCommand() {
-		ui.Row().Style(groupHeaderRow).Children(func() {
+		isFirst := func() bool {
+			items := a.model.Get().Items
+			return len(items) > 0 && !items[0].IsCommand() && items[0].Header == it.Header
+		}
+		// 分类行背景完全透明，点击由内层空回调配合 KeepFocus 吸收，不抢搜索框焦点也不改列表选中。
+		ui.Row().KeepFocus().OnClick(func() {}).Style(s.Dynamic(func() s.Attr {
+			if isFirst() {
+				return groupHeaderFirst
+			}
+			return groupHeaderRow
+		})).Children(func() {
 			ui.Text(it.Header).Style(groupHeaderText)
 		})
 		return
 	}
 	cmd := it.Command
-	// 面板行也要有 hover 反馈：旧版鼠标划过行有浅灰底，否则用户不知道哪一行可点。
 	hovered := ui.NewSignal(false)
 	ui.Row().Style(s.Dynamic(func() s.Attr {
 		if r.Selected() {
@@ -526,63 +622,87 @@ func (a *app) row(it palette.Item, r ui.ListRow) {
 		return row
 	})).OnHover(func(in bool) { hovered.Set(in) }).Children(func() {
 		// 点击要挂在整行（列表的行节点）上，不能只挂名字那一层：名字文字只有
-		// 十几点高，行本身 36 点高、左右还有内边距，点在留白处只会选中这一行
-		// 而不会执行，表现就是「点了没反应」。
+		// 十几点高，行本身 38 点高、左右还有内边距，点在留白处只会选中这一行
+		// 而不会执行，表现就是「点了没反应」。mygo 点击不冒泡，点右侧药丸按钮不会触发这里。
 		r.Element().OnClick(func() { a.execute(cmd) })
-		ui.Row().Style(s.Of(s.Grow(1))).Children(func() {
-			a.nameRuns(cmd.Name, r.Selected())
+		// 命令名按内容占位并在空间紧张时收缩，把剩余宽度全部留给右侧执行结果。
+		ui.Row().Style(nameWrap).Children(func() {
+			a.nameRuns(cmd.Name, r.Selected)
 		})
-		ui.Row().Style(s.Of(s.Align(s.Center))).Children(func() {
+		ui.Spacer()
+		ui.Row().Style(rowRight).Children(func() {
 			// 状态是命令开始执行之后才有的：行早就挂好了，所以这里必须用
-			// 响应式的 ui.Show 自己挂上/收起，不能在建行的这一刻做 if 判定，
-			// 否则面板不重建就永远看不到状态。每次读状态都重新取，行才能从
-			// “执行中”走到结果文本。
+			// 响应式的 ui.Show 自己挂上/收起，每次读状态都重新取。
 			stateOf := func() autoState { return a.auto.Get()[cmd.ID] }
+			themeOf := func() statusPillTheme { return pillThemeFor(stateOf().Failed) }
 			ui.Show(func() bool {
 				st := stateOf()
 				return st.Loading || st.Text != ""
 			}, func() {
-				ui.Row().Style(statusRow).Children(func() {
-					ui.Text("●").Style(s.Dynamic(func() s.Attr {
-						if r.Selected() {
-							return statusDotSelected
-						}
-						if stateOf().Failed {
-							return statusDotFailed
-						}
-						return statusDot
-					}))
-					ui.Text(func() string {
-						st := stateOf()
-						if st.Loading {
-							return "执行中…"
-						}
-						return st.Text
-					}).Style(s.Dynamic(func() s.Attr {
-						if r.Selected() {
-							return statusSelected
-						}
-						if stateOf().Failed {
-							return statusFailed
-						}
-						return status
-					})).OnClick(func() {
-						if st := stateOf(); st.Full != "" {
-							_ = mygo.Clipboard.Write(transfer.TextData(st.Full))
-						}
+				ui.Show(func() bool { return stateOf().Loading }, func() {
+					ui.Row().Style(statusPillRun).Children(func() {
+						ui.Spinner().Label("正在执行").Style(statusSpinner)
+						ui.Text("执行中…").Style(statusTextRun)
+					})
+				}, func() {
+					ui.Show(func() bool { return stateOf().Full != "" }, func() {
+						copied := func() bool { return copiedID.Get() == cmd.ID }
+						iconStyle := s.Dynamic(func() s.Attr { return themeOf().icon })
+						// KeepFocus 让点击复制不抢走搜索框焦点，按回车仍执行选中命令。
+						ui.ButtonBase().Label("复制输出").KeepFocus().Style(s.Dynamic(func() s.Attr {
+							return themeOf().pill
+						})).OnClick(func() {
+							st := stateOf()
+							if st.Full == "" {
+								return
+							}
+							copyToClipboard(st.Full)
+							copiedID.Set(cmd.ID)
+							time.AfterFunc(1500*time.Millisecond, func() {
+								a.applyOnMain(func() {
+									if copiedID.Peek() == cmd.ID {
+										copiedID.Set("")
+									}
+								})
+							})
+						}).Children(func() {
+							ui.Box().Style(s.Dynamic(func() s.Attr { return themeOf().dot }))
+							ui.Text(func() string {
+								if copied() {
+									return "已复制"
+								}
+								return stateOf().Text
+							}).Style(s.Dynamic(func() s.Attr { return themeOf().text }))
+							ui.Show(copied, func() {
+								ui.Icon(iconCheck).Style(iconStyle)
+							}, func() {
+								ui.Icon(iconCopy).Style(iconStyle)
+							})
+						})
+					}, func() {
+						// 成功但无输出：纯信息胶囊，无复制动作。
+						ui.Row().Style(statusPillRun).Children(func() {
+							ui.Text(func() string { return stateOf().Text }).Style(statusTextRun)
+						})
 					})
 				})
 			})
-		})
-		// ⌘ 角标要跟着修饰键出现/收起：view body 只跑一次，直接 if 会停在首帧，
-		// 所以读修饰键必须放进会重算的 Show。
-		ui.Show(func() bool { return ui.Current().Modifiers()&ui.Cmd != 0 }, func() {
-			ui.Text(fmt.Sprintf("⌘%d", it.DisplayIndex)).Style(s.Dynamic(func() s.Attr {
-				if r.Selected() {
-					return badgeSelected
-				}
-				return badge
-			}))
+			// ⌘ 角标要跟着修饰键出现/收起：仅在按住 ⌘ 且编号在 1–9 内时显示。
+			ui.Show(func() bool { return c.Modifiers()&ui.Cmd != 0 && it.DisplayIndex <= 9 }, func() {
+				ui.Box().Style(s.Dynamic(func() s.Attr {
+					if r.Selected() {
+						return badgeBoxSelected
+					}
+					return badgeBox
+				})).Children(func() {
+					ui.Text(fmt.Sprintf("⌘%d", it.DisplayIndex)).Style(s.Dynamic(func() s.Attr {
+						if r.Selected() {
+							return badgeSelected
+						}
+						return badge
+					}))
+				})
+			})
 		})
 	})
 }
@@ -1205,43 +1325,73 @@ var carbonKeys = map[int]string{
 }
 
 var (
-	page      = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(colSurface), s.BorderWidth(1), s.BorderColor(colPanelBorder), s.Radius(15))
-	header    = s.Of(s.Direction(s.Horizontal), s.Padding(0, 16, 0, 16), s.Gap(12), s.Align(s.Center), s.Height(48), s.Background(colMaterial))
-	input     = s.Of(s.Grow(1), s.Height(28), s.FontSize(15), s.PaddingRight(26), s.Background(s.Transparent), s.BorderColor(s.Transparent), s.Focused(s.BorderColor(s.Transparent)))
+	page      = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip), s.Radius(16))
+	header    = s.Of(s.Direction(s.Horizontal), s.Padding(0, 16, 0, 16), s.Gap(12), s.Align(s.Center), s.Height(54), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colLine))
+	input     = s.Of(s.Grow(1), s.Height(32), s.FontSize(16), s.PaddingRight(26), s.Background(s.Transparent), s.BorderColor(s.Transparent), s.Focused(s.BorderColor(s.Transparent)))
 	results   = s.Of(s.Grow(1), s.Height(0), s.Overflow(s.Clip))
-	listStyle = s.Of(s.Grow(1), s.Padding(3, 8), s.Background(s.Transparent))
-	footSpace = s.Of(s.Height(14), s.Width(s.Fill), s.Background(colSurface))
-	rowStyle  = s.Of(s.Padding(0))
+	listStyle = s.Of(s.Grow(1), s.Padding(8), s.Background(s.Transparent))
+	rowStyle  = s.Of(s.Padding(1, 0))
 
-	row         = s.Of(s.Direction(s.Horizontal), s.Padding(0, 20, 0, 10), s.Height(36), s.Align(s.Center), s.Radius(7), s.Width(s.Fill))
-	rowSelected = s.Of(row, s.Background(colSelection))
-	rowHover    = s.Of(row, s.Background(colRowHover))
-	names       = s.Of(s.Grow(1), s.Gap(2))
-	name        = s.Of(s.FontSize(13), s.TextColor(colText), s.SingleLine(true))
-	nameHit     = s.Of(s.FontSize(13), s.TextColor(colSelectedText), s.FontWeight(500), s.SingleLine(true))
-	nameRow     = s.Of(s.Direction(s.Horizontal))
-	selName     = s.Of(s.FontSize(13), s.TextColor(colSelectedRow), s.SingleLine(true))
-	selNameHit  = s.Of(s.FontSize(13), s.TextColor(colSelectedRow), s.FontWeight(500), s.SingleLine(true))
+	// BorderWidth(1) + PaddingLeft(19) = 20pt，相对组头 12pt 精确右移 8pt。
+	row = s.Of(
+		s.Direction(s.Horizontal), s.Padding(0, 12, 0, 19), s.Gap(10), s.Height(38),
+		s.Align(s.Center), s.Radius(8), s.Width(s.Fill),
+		s.BorderWidth(1), s.BorderColor(s.Transparent),
+	)
+	rowSelected = s.Of(
+		row,
+		s.Background(colSelection),
+		s.BorderColor(colSelectionBorder),
+		s.Shadow(s.BoxShadow{Y: 1, Color: colPanelRim, Inset: true}),
+	)
+	rowHover = s.Of(row, s.Background(colRowHover))
+	nameWrap = s.Of(s.Align(s.Center), s.Shrink(1), s.MinWidth(84))
+	rowRight = s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Shrink(2), s.MinWidth(0))
+	name     = s.Of(s.FontSize(13.5), s.TextColor(colText), s.SingleLine(true))
+	selName  = s.Of(s.FontSize(13.5), s.FontWeight(500), s.TextColor(colText), s.SingleLine(true))
+	nameHit  = s.Of(s.FontSize(13.5), s.TextColor(colPanelHitText), s.TextBackground(colPanelHitBg), s.FontWeight(600), s.SingleLine(true))
+	nameRow  = s.Of(s.Direction(s.Horizontal))
 
-	statusRow         = s.Of(s.Direction(s.Horizontal), s.Gap(5), s.Align(s.Center))
-	statusDot         = s.Of(s.FontSize(9), s.TextColor(colMuted))
-	statusDotFailed   = s.Of(s.FontSize(9), s.TextColor(colFailure))
-	statusDotSelected = s.Of(s.FontSize(9), s.TextColor(colSelectedRow))
-	status            = s.Of(s.FontSize(12), s.TextColor(colMuted), s.SingleLine(true))
-	statusFailed      = s.Of(s.FontSize(12), s.TextColor(colFailure), s.SingleLine(true))
-	statusSelected    = s.Of(s.FontSize(12), s.TextColor(colSelectedRow), s.SingleLine(true))
+	// 状态药丸不设写死的窄上限：尽量吃满命令名右侧剩余空间，只在整行放不下时收缩省略。
+	statusPillBase = s.Of(
+		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
+		s.Height(24), s.Padding(0, 8), s.Radius(6), s.BorderWidth(1),
+		s.Shrink(1), s.MinWidth(0),
+	)
+	statusPillOk      = s.Of(statusPillBase, s.Background(colPillOkBg), s.BorderColor(colPillOkBorder))
+	statusPillErr     = s.Of(statusPillBase, s.Background(colPillErrBg), s.BorderColor(colPillErrBorder))
+	statusPillRun     = s.Of(statusPillBase, s.Background(colPillRunBg), s.BorderColor(colPillRunBorder))
+	statusDotOk       = s.Of(s.Width(6), s.Height(6), s.Radius(3), s.Background(colPillOkDot), s.NoShrink(true))
+	statusDotErr      = s.Of(s.Width(6), s.Height(6), s.Radius(3), s.Background(colPillErrDot), s.NoShrink(true))
+	statusSpinner     = s.Of(s.FontSize(10), s.TextColor(colPillRunText), s.NoShrink(true))
+	statusTextOk      = s.Of(s.FontSize(12), s.TextColor(colPillOkText), s.SingleLine(true), s.Shrink(1))
+	statusTextErr     = s.Of(s.FontSize(12), s.TextColor(colPillErrText), s.SingleLine(true), s.Shrink(1))
+	statusTextRun     = s.Of(s.FontSize(12), s.TextColor(colPillRunText), s.SingleLine(true), s.Shrink(1))
+	statusCopyIconOk  = s.Of(s.FontSize(11), s.TextColor(colPillOkText), s.Opacity(0.75), s.NoShrink(true))
+	statusCopyIconErr = s.Of(s.FontSize(11), s.TextColor(colPillErrText), s.Opacity(0.75), s.NoShrink(true))
 
-	badge         = s.Of(s.FontSize(11), s.TextColor(colMuted))
-	badgeSelected = s.Of(s.FontSize(11), s.TextColor(colSelectedRow))
+	statusPillThemeOk = statusPillTheme{
+		pill: statusPillOk, dot: statusDotOk, text: statusTextOk, icon: statusCopyIconOk,
+	}
+	statusPillThemeErr = statusPillTheme{
+		pill: statusPillErr, dot: statusDotErr, text: statusTextErr, icon: statusCopyIconErr,
+	}
 
-	// 分组标题：吸附段头（ui.List 的 Header 会把当前段头留在列表顶部），
-	// 1px 下边线给出行从段头下滑过的边界；字号 10.5 + 字距 0.08em 让它是标签而不是正文。
-	groupHeaderRow  = s.Of(s.Direction(s.Horizontal), s.Padding(0, 20, 0, 10), s.Height(30), s.Align(s.Center), s.Gap(10), s.Width(s.Fill), s.Background(colSurface), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colLine))
-	groupHeaderText = s.Of(s.FontSize(10.5), s.FontWeight(600), s.LetterSpacing(0.84), s.TextColor(colMuted))
+	badgeBox         = s.Of(s.Height(20), s.Padding(0, 5), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Background(colKbdBg), s.BorderWidth(1), s.BorderColor(colKbdBorder), s.NoShrink(true))
+	badgeBoxSelected = s.Of(s.Height(20), s.Padding(0, 5), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Background(colKbdSelBg), s.BorderWidth(1), s.BorderColor(colKbdSelBorder), s.NoShrink(true))
+	badge            = s.Of(s.FontSize(11), s.Font("monospace"), s.FontWeight(500), s.TextColor(colKbdText))
+	badgeSelected    = s.Of(s.FontSize(11), s.Font("monospace"), s.FontWeight(500), s.TextColor(colKbdSelText))
+
+	// 分组标题（方案 2 · 纯排版强层级）：上松下紧（次组上距 16pt、下距 2pt 贴近本组命令）、
+	// 淡钴蓝小字号 + 宽字距；组内命令行左内距 20pt 形成 8pt 阶梯缩进，不靠横线和数字一眼区分。
+	groupHeaderFirst = s.Of(s.Direction(s.Horizontal), s.Padding(4, 12, 2, 12), s.Height(22), s.Align(s.End), s.Width(s.Fill), s.Background(s.Transparent))
+	groupHeaderRow   = s.Of(s.Direction(s.Horizontal), s.Padding(16, 12, 2, 12), s.Height(34), s.Align(s.End), s.Width(s.Fill), s.Background(s.Transparent))
+	groupHeaderText  = s.Of(s.FontSize(10.5), s.FontWeight(600), s.LetterSpacing(0.84), s.TextColor(colSelectedText))
 
 	// 空态占满结果区（列表为空时它独占），Grow + Justify 让它上下居中。
-	emptyBox   = s.Of(s.Grow(1), s.Justify(s.Center), s.Align(s.Center), s.Direction(s.Vertical), s.Gap(10), s.Padding(18))
-	emptyGlyph = s.Of(s.FontSize(24), s.TextColor(colMuted), s.Opacity(0.55))
-	emptyTitle = s.Of(s.FontSize(15), s.FontWeight(500), s.TextColor(colText))
-	emptyDesc  = s.Of(s.FontSize(12), s.TextColor(colMuted), s.TextAlign(s.Center))
+	emptyBox      = s.Of(s.Grow(1), s.Justify(s.Center), s.Align(s.Center), s.Direction(s.Vertical), s.Gap(8), s.Padding(24))
+	emptyIconWell = s.Of(s.Width(40), s.Height(40), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Background(colIconWellBg), s.BorderWidth(1), s.BorderColor(colIconWellBorder), s.MarginBottom(4))
+	emptyGlyph    = s.Of(s.FontSize(18), s.TextColor(colMuted))
+	emptyTitle    = s.Of(s.FontSize(14), s.FontWeight(500), s.TextColor(colText))
+	emptyDesc     = s.Of(s.FontSize(12.5), s.TextColor(colMuted), s.TextAlign(s.Center))
 )

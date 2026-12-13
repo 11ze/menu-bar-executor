@@ -25,9 +25,11 @@ const (
 )
 
 // themePair 是一条「前景 / 背景」组合及它的最小对比度。
+// 半透明背景会先按真实层叠叠在 base（缺省为 colPanelSurface）上再算对比度。
 type themePair struct {
 	name       string
 	text, bg   s.Color
+	base       s.Color
 	min        float64
 	provenance string
 }
@@ -36,28 +38,38 @@ type themePair struct {
 // 那是这条组合在视图里的出处，删掉它等于关掉那一处的护栏。
 func themePairs() []themePair {
 	return []themePair{
-		// 面板主体：main.go 的 name / status / badge 压 windowSurface。
-		{"主文字 / 窗口底", colText, colSurface, textMin, "main.go name、status 压面板底"},
-		{"主文字 / 底栏", colText, colChrome, textMin, "main.go 底栏文字压 footSpace 同族底色"},
-		{"主文字 / 材质底", colText, colMaterial, textMin, "library.go 侧栏与设置页压 colMaterial"},
-		{"主文字 / 行悬停", colText, colRowHover, textMin, "main.go rowHover"},
-		{"主文字 / 侧栏悬停", colText, colSideHover, textMin, "library.go sidebarLib 的 nav() 悬停态"},
-		{"主文字 / 行选中", colText, colSelection, textMin, "main.go rowSelected"},
-		{"辅助文字 / 窗口底", colMuted, colSurface, textMin, "main.go status、badge、emptyDesc"},
-		{"辅助文字 / 底栏", colMuted, colChrome, textMin, "底栏提示文字"},
-		{"辅助文字 / 材质底", colMuted, colMaterial, textMin, "library.go libHint、libFieldLabel"},
-		{"辅助文字 / 行悬停", colMuted, colRowHover, textMin, "main.go status 压在悬停行上"},
-		{"辅助文字 / 浅底", colMuted, colSubtle, textMin, "library.go libTag 的底"},
-		{"命中文字 / 窗口底", colSelectedText, colSurface, textMin, "main.go nameHit（搜索命中片段）"},
-		{"命中文字 / 行悬停", colSelectedText, colRowHover, textMin, "同上，压在悬停行上"},
-		{"命中文字 / 浅底", colSelectedText, colSubtle, textMin, "library.go libTagAuto"},
-		{"选中行文字 / 行选中", colSelectedRow, colSelection, textMin, "main.go selName、badgeSelected"},
-		{"选中行文字 / 侧栏选中", colSelectedRow, colSideSel, textMin, "library.go sidebarLib 的激活项文字"},
-		{"按钮文字 / 强调色", colWhite, colAccent, textMin, "library.go baseBtn 主按钮"},
-		{"成功状态 / 窗口底", colSuccess, colSurface, textMin, "main.go statusDot 成功态"},
-		{"失败状态 / 窗口底", colFailure, colSurface, textMin, "main.go statusFailed"},
-		// 图标不是文字，按 3:1 要求。侧栏激活项里的 libNavIcon 仍是 colMuted。
-		{"侧栏图标 / 侧栏选中", colMuted, colSideSel, graphicMin, "library.go libNavIcon 压在激活项底色上"},
+		// 命令库与设置窗口主体
+		{"主文字 / 窗口底", colText, colSurface, colSurface, textMin, "library.go 列表与卡片文字"},
+		{"主文字 / 底栏", colText, colChrome, colSurface, textMin, "library.go 底栏与搜索框文字"},
+		{"主文字 / 材质底", colText, colMaterial, colMaterial, textMin, "library.go 侧栏与检查器"},
+		{"主文字 / 浅底", colText, colSubtle, colSubtle, textMin, "library.go 设置页与代码块"},
+		{"主文字 / 行悬停", colText, colRowHover, colPanelSurface, textMin, "main.go rowHover"},
+		{"主文字 / 侧栏悬停", colText, colSideHover, colSideSurface, textMin, "library.go sidebarLib 悬停态"},
+		{"主文字 / 行选中", colText, colSelection, colPanelSurface, textMin, "main.go rowSelected"},
+		{"辅助文字 / 窗口底", colMuted, colSurface, colSurface, textMin, "library.go 辅助文字"},
+		{"辅助文字 / 侧栏底", colMuted, colSideSurface, colSideSurface, textMin, "library.go 侧栏分组标题与图标"},
+		{"辅助文字 / 面板底", colMuted, colPanelSurface, colPanelSurface, textMin, "main.go 分组名、空态描述"},
+		{"辅助文字 / 底栏", colMuted, colChrome, colSurface, textMin, "library.go 底栏提示文字"},
+		{"辅助文字 / 材质底", colMuted, colMaterial, colMaterial, textMin, "library.go libHint、libFieldLabel"},
+		{"辅助文字 / 浅底", colMuted, colSubtle, colSubtle, textMin, "library.go libTag 与设置页提示"},
+		{"命中文字 / 窗口底", colSelectedText, colSurface, colSurface, textMin, "library.go 强调文案"},
+		{"命中文字 / 浅底", colSelectedText, colSubtle, colSubtle, textMin, "library.go libTagAuto"},
+		{"选中行文字 / 行选中", colSelectedRow, colSelection, colSurface, textMin, "library.go 列表选中行"},
+		{"选中行文字 / 侧栏选中", colSelectedRow, colSideSel, colSideSurface, textMin, "library.go 侧栏激活项"},
+		{"按钮文字 / 强调色", colWhite, colAccent, colSurface, textMin, "library.go baseBtn 主按钮"},
+		{"成功状态 / 窗口底", colSuccess, colSurface, colSurface, textMin, "成功文案"},
+		{"失败状态 / 窗口底", colFailure, colSurface, colSurface, textMin, "失败文案"},
+		{"侧栏图标 / 侧栏选中", colSelectedRow, colSideSel, colSideSurface, graphicMin, "library.go 侧栏激活图标"},
+
+		// 命令面板浮层组合（半透明层叠在面板底色上）
+		{"面板主文字 / 面板底", colText, colPanelSurface, colPanelSurface, textMin, "main.go 命令行名压面板底"},
+		{"面板分类文字 / 面板底", colSelectedText, colPanelSurface, colPanelSurface, textMin, "main.go 分类行淡钴蓝标题"},
+		{"面板命中文字 / 命中底", colPanelHitText, colPanelHitBg, colPanelSurface, textMin, "main.go 搜索命中片段高亮"},
+		{"成功药丸文字 / 成功药丸底", colPillOkText, colPillOkBg, colPanelSurface, textMin, "main.go & library.go 成功状态药丸"},
+		{"失败药丸文字 / 失败药丸底", colPillErrText, colPillErrBg, colPanelSurface, textMin, "main.go & library.go 失败状态药丸"},
+		{"运行药丸文字 / 运行药丸底", colPillRunText, colPillRunBg, colPanelSurface, textMin, "main.go 执行中/无输出状态药丸"},
+		{"键帽文字 / 键帽底", colKbdText, colKbdBg, colPanelSurface, textMin, "main.go ⌘1–⌘9 常态键帽"},
+		{"选中键帽文字 / 选中键帽底", colKbdSelText, colKbdSelBg, colPanelSurface, textMin, "main.go ⌘1–⌘9 选中行键帽"},
 	}
 }
 
@@ -89,11 +101,24 @@ func contrast(a, b s.Color) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
-// eachPair 在浅色、深色两种模式下逐条回调，避免两个测试各写一遍循环。
+// eachPair 在浅色、深色两种模式下逐条回调，半透明色按真实合成叠在底色上。
 func eachPair(fn func(p themePair, mode string, text, bg s.Color)) {
 	for _, p := range themePairs() {
 		lightText, darkText := sides(p.text)
 		lightBg, darkBg := sides(p.bg)
+		lightBase, darkBase := sides(p.base)
+		if lightBg.A < 255 {
+			lightBg = lightBg.Over(lightBase)
+		}
+		if darkBg.A < 255 {
+			darkBg = darkBg.Over(darkBase)
+		}
+		if lightText.A < 255 {
+			lightText = lightText.Over(lightBg)
+		}
+		if darkText.A < 255 {
+			darkText = darkText.Over(darkBg)
+		}
 		fn(p, "浅色", lightText, lightBg)
 		fn(p, "深色", darkText, darkBg)
 	}

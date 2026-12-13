@@ -245,7 +245,8 @@ func (su *settingsUI) build() {
 		// 只挪到自定义头部里。位置取系统窗口的常态（y 18，圆心 25），别为了
 		// 对齐文字去挪它——它是原生控件，对不齐是自绘头部的事，改头部里的字。
 		TrafficLightPosition: &mygo.Point{X: trafficLightLeft, Y: trafficLightTop},
-		CornerRadius:         15,
+		Vibrancy:             mygo.VibrancySidebar,
+		CornerRadius:         16,
 		Content:              ui.View(su.body),
 	}
 	su.win = mygo.NewWindow(opts)
