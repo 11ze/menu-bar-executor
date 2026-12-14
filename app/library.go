@@ -66,6 +66,7 @@ var (
 	libTagFailure   = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colPillErrBg), style.TextColor(colPillErrText))
 	libRow          = style.Of(style.Direction(style.Horizontal), style.Height(40), style.Padding(0, 12), style.Gap(10), style.Align(style.Center), style.Radius(8), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Transparent))
 	libRowSel       = style.Of(libRow, style.Background(colSelection), style.BorderColor(colSelectionBorder))
+	libRowDrop      = style.Of(libRow, style.Background(colSelection), style.BorderColor(colAccent))
 	libRowName      = style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colText), style.SingleLine(true))
 	libRowNameSel   = style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colSelectedRow), style.SingleLine(true))
 	libInspector    = style.Of(style.Grow(1), style.Height(style.Fill), style.Background(colMaterial))
@@ -461,11 +462,12 @@ func (su *settingsUI) sidebarLib() {
 						OnClick(func() { su.goRoute("group:" + name) }).
 						Drag("g:" + name).
 						OnDrop(func(v string, _ ui.Point) {
-							switch {
-							case strings.HasPrefix(v, "g:"):
-								su.moveGroupBefore(strings.TrimPrefix(v, "g:"), name)
-							case strings.HasPrefix(v, "c:"):
-								su.moveCommandToGroup(strings.TrimPrefix(v, "c:"), name)
+							if id, ok := dragCommandID(v); ok {
+								su.moveCommandToGroup(id, name)
+								return
+							}
+							if g, ok := strings.CutPrefix(v, "g:"); ok {
+								su.moveGroupBefore(g, name)
 							}
 						}).
 						Children(func() {
@@ -518,8 +520,8 @@ func (su *settingsUI) sidebarLib() {
 						OnHover(func(in bool) { h.Set(in) }).
 						OnClick(func() { su.goRoute("ungrouped") }).
 						OnDrop(func(v string, _ ui.Point) {
-							if strings.HasPrefix(v, "c:") {
-								su.moveCommandToGroup(strings.TrimPrefix(v, "c:"), "")
+							if id, ok := dragCommandID(v); ok {
+								su.moveCommandToGroup(id, "")
 							}
 						}).
 						Children(func() {
@@ -666,8 +668,15 @@ func (su *settingsUI) commandsRoute() {
 func (su *settingsUI) listRow(c *commandCard, r ui.ListRow) {
 	selected := func() bool { return r.Selected() }
 	h := ui.NewSignal(false)
-	ui.Row().Style(style.Dynamic(func() style.Attr {
+	over := ui.NewSignal(false)
+	// 拖拽走 "c:<id>" 这一个值：既能落到侧栏分组上换组，也能落到同列表的
+	// 另一行上排序。不给框架的 Reorder 是因为它独占行的拖拽值（内部 rowDrag），
+	// 换成它就没法再把命令拖进分组。代价是没有 Reorder 的插入线和贴边自动
+	// 滚动，长列表跨屏要滚到目标行再拖。
+	row := ui.Row().Style(style.Dynamic(func() style.Attr {
 		switch {
+		case over.Get():
+			return libRowDrop
 		case selected():
 			return libRowSel
 		case h.Get():
@@ -677,20 +686,29 @@ func (su *settingsUI) listRow(c *commandCard, r ui.ListRow) {
 	})).
 		OnHover(func(in bool) { h.Set(in) }).
 		OnClick(func() { su.selCmd.Set(c.id) }).
-		Drag("c:" + c.id).
-		Children(func() {
-			ui.Text(func() string { return c.name.Get() }).Style(style.Dynamic(func() style.Attr {
-				if selected() {
-					return libRowNameSel
-				}
-				return libRowName
-			})).Style(style.Of(style.Grow(1)))
-			ui.Row().Style(libTags).Children(func() {
-				ui.Show(c.direct, func() { ui.Text("直接").Style(libTag) })
-				ui.Show(c.auto, func() { ui.Text("自动").Style(libTagAuto) })
-				ui.Show(c.hidden, func() { ui.Text("已隐藏").Style(libTag) })
-			})
+		Drag("c:" + c.id)
+	row.OnDragOver(func(v string, in bool) {
+		id, ok := dragCommandID(v)
+		over.Set(ok && in && id != c.id)
+	})
+	row.OnDrop(func(v string, at ui.Point) {
+		if id, ok := dragCommandID(v); ok {
+			su.moveCommandTo(id, c.id, at.Y > row.Bounds().Center().Y)
+		}
+	})
+	row.Children(func() {
+		ui.Text(func() string { return c.name.Get() }).Style(style.Dynamic(func() style.Attr {
+			if selected() {
+				return libRowNameSel
+			}
+			return libRowName
+		})).Style(style.Of(style.Grow(1)))
+		ui.Row().Style(libTags).Children(func() {
+			ui.Show(c.direct, func() { ui.Text("直接").Style(libTag) })
+			ui.Show(c.auto, func() { ui.Text("自动").Style(libTagAuto) })
+			ui.Show(c.hidden, func() { ui.Text("已隐藏").Style(libTag) })
 		})
+	})
 }
 
 func (su *settingsUI) inspector() {
@@ -1237,33 +1255,93 @@ func (su *settingsUI) moveGroupBefore(drag, target string) {
 // moveCommandToGroup 把命令拖进分组（空字符串=未分组）。
 func (su *settingsUI) moveCommandToGroup(id, group string) {
 	idx := indexOfCommand(su.cards, id)
-	if idx < 0 {
+	if idx < 0 || !su.setCommandGroup(su.cards[idx], group) {
 		return
-	}
-	c := su.cards[idx]
-	if strings.TrimSpace(c.group.Peek()) == group {
-		return
-	}
-	c.group.Set(group)
-	// 只落盘这条命令的分组，不触发 apply：避免把别的未保存编辑悄悄提交或丢弃。
-	for i := range su.a.settings.Commands {
-		if su.a.settings.Commands[i].ID == id {
-			if group == "" {
-				su.a.settings.Commands[i].Group = nil
-			} else {
-				g := group
-				su.a.settings.Commands[i].Group = &g
-			}
-			break
-		}
 	}
 	su.saveCurrent()
 	su.syncGroups()
 	su.refreshDirty()
 	su.a.rebuild()
+	notifyGroup(group)
+}
+
+// setCommandGroup 改一条命令的分组，只动这一处、不经过 apply：
+// 避免把别的未保存编辑悄悄提交或丢弃。分组没变返回 false，落盘交给调用方。
+func (su *settingsUI) setCommandGroup(c *commandCard, group string) bool {
+	if strings.TrimSpace(c.group.Peek()) == group {
+		return false
+	}
+	c.group.Set(group)
+	for i := range su.a.settings.Commands {
+		if su.a.settings.Commands[i].ID != c.id {
+			continue
+		}
+		if group == "" {
+			su.a.settings.Commands[i].Group = nil
+		} else {
+			g := group
+			su.a.settings.Commands[i].Group = &g
+		}
+		break
+	}
+	return true
+}
+
+// moveCommandTo 把命令拖到目标命令的位置：落点在目标行下半区就排在它后面。
+// 顺序本身是数据，拖完就落盘，不必再点「保存更改」。落点跨分组时连带把命令
+// 并进目标所在的分组：面板先按分组、再按组内顺序排，只改全局顺序的话它在
+// 面板上不会动，看起来还是「拖了没反应」。
+func (su *settingsUI) moveCommandTo(drag, target string, after bool) {
+	cards := su.cardsSig.Peek()
+	from, to := indexOfCommand(cards, drag), indexOfCommand(cards, target)
+	if from < 0 || to < 0 || from == to {
+		return
+	}
+	group := strings.TrimSpace(cards[to].group.Peek())
+	if after {
+		to++
+	}
+	groupChanged := su.setCommandGroup(cards[from], group)
+	su.applyCommandOrder(ui.MoveItems(cards, []int{from}, to))
+	if !groupChanged {
+		return
+	}
+	su.syncGroups()
+	su.refreshDirty()
+	notifyGroup(group)
+}
+
+func notifyGroup(group string) {
 	if group == "" {
 		notify("已移动到未分组")
-	} else {
-		notify("已移动到 " + group)
+		return
 	}
+	notify("已移动到 " + group)
+}
+
+// dragCommandID 解析拖拽值里的命令 ID：列表行和侧栏分组行共用 "c:<id>" 这个通道。
+func dragCommandID(v string) (string, bool) {
+	return strings.CutPrefix(v, "c:")
+}
+
+// applyCommandOrder 用新顺序重排卡片与 settings.Commands 并落盘。
+// 卡片字段可能是还没保存的编辑，所以只搬 settings 里现有的条目，不经过 apply。
+func (su *settingsUI) applyCommandOrder(cards []*commandCard) {
+	byID := make(map[string]config.Command, len(su.a.settings.Commands))
+	for _, c := range su.a.settings.Commands {
+		byID[c.ID] = c
+	}
+	cmds := make([]config.Command, 0, len(cards))
+	for _, c := range cards {
+		cmd, ok := byID[c.id]
+		if !ok {
+			return
+		}
+		cmds = append(cmds, cmd)
+	}
+	su.a.settings.Commands = cmds
+	su.cards = cards
+	su.cardsSig.Set(cards)
+	su.saveCurrent()
+	su.a.rebuild()
 }

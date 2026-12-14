@@ -83,8 +83,7 @@ func (a *app) openLibrarySelected() {
 	log.Printf("⌘E 打开命令库")
 	cmd := a.model.Peek().SelectedCommand()
 	if cmd == nil {
-		if k := a.sel.Peek(); strings.HasPrefix(k, "c:") {
-			id := strings.TrimPrefix(k, "c:")
+		if id, ok := dragCommandID(a.sel.Peek()); ok {
 			for _, it := range a.model.Peek().Items {
 				if it.IsCommand() && it.Command.ID == id {
 					cmd = it.Command
