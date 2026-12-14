@@ -11,30 +11,35 @@ import (
 	"menubar-executor/internal/config"
 )
 
-// 「未保存」提示依赖 dirty() 的订阅：pending 为 true 时也必须先读 rev/cardsSig，
-// 否则保存或还原后提示不会消失。
-func TestDirtyBadgeTracksPending(t *testing.T) {
-	st := config.Settings{}
+// 「未保存」提示依赖 dirty() 的订阅：基准变了也要重新判断，
+// 否则新增又删掉回到原样后提示不会消失。
+func TestDirtyBadgeTracksBaseline(t *testing.T) {
 	su := &settingsUI{
-		a:        &app{settings: st},
+		a:        &app{settings: config.Settings{}},
 		rev:      ui.NewSignal(0),
 		cardsSig: ui.NewSignalFunc([]*commandCard{}, func(a, b []*commandCard) bool { return false }),
 	}
+	su.markSaved()
 	dirty := ui.NewMemo(su.dirty)
 	if dirty.Get() {
 		t.Fatal("new settings should not be dirty")
 	}
 
-	su.pending = true
+	cmd := config.Command{ID: "n", Name: "新命令", Command: "echo hi", Notification: true}
+	su.a.settings.Commands = append(su.a.settings.Commands, cmd)
+	su.cards = []*commandCard{newCard(&cmd)}
+	su.cardsSig.Set(su.cards)
 	su.refreshDirty()
 	if !dirty.Get() {
-		t.Fatal("pending change should mark dirty")
+		t.Fatal("多出一条命令应算未保存")
 	}
 
-	su.pending = false
+	su.a.settings.Commands = nil
+	su.cards = nil
+	su.cardsSig.Set(nil)
 	su.refreshDirty()
 	if dirty.Get() {
-		t.Fatal("clearing pending should clear the badge")
+		t.Fatal("回到磁盘原样后不该再算未保存")
 	}
 }
 
@@ -48,6 +53,7 @@ func TestDirtyBadgeTracksFieldEdits(t *testing.T) {
 		rev:      ui.NewSignal(0),
 		cardsSig: ui.NewSignalFunc([]*commandCard{card}, func(a, b []*commandCard) bool { return false }),
 	}
+	su.markSaved()
 	dirty := ui.NewMemo(su.dirty)
 	if dirty.Get() {
 		t.Fatal("unchanged card should not be dirty")
@@ -59,9 +65,10 @@ func TestDirtyBadgeTracksFieldEdits(t *testing.T) {
 		t.Fatal("field edit should mark dirty")
 	}
 
-	// 保存后 settings 与卡片一致，提示要消失。
+	// 保存后基准跟上卡片当前值，提示要消失。
 	st.Commands[0].Name = "one edited"
 	su.a.settings = st
+	su.markSaved()
 	su.refreshDirty()
 	if dirty.Get() {
 		t.Fatal("saved settings should clear the badge")
@@ -263,11 +270,11 @@ func TestPrefsChangedKeepsUnsavedCardEdits(t *testing.T) {
 	su := &settingsUI{
 		a:             a,
 		cards:         []*commandCard{card},
-		pending:       true,
 		launchAtLogin: ui.NewSignal(true),
 		inputSource:   ui.NewSignal("不切换"),
 		inputIDs:      map[string]string{"不切换": ""},
 	}
+	su.markSaved()
 	su.prefsChanged()
 
 	saved, err := config.LoadSettings(a.settingsPath)
@@ -280,7 +287,7 @@ func TestPrefsChangedKeepsUnsavedCardEdits(t *testing.T) {
 	if !saved.LaunchAtLogin {
 		t.Error("登录时启动应落盘")
 	}
-	if !su.pending {
+	if !su.dirty() {
 		t.Error("落盘偏好不该清掉检查器的未保存标记")
 	}
 }

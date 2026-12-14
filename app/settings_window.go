@@ -35,8 +35,9 @@ type settingsUI struct {
 	autoCheck    *ui.Signal[bool]
 	autoDownload *ui.Signal[bool]
 
-	// pending 表示设置已改在内存、但还没写盘（新增/复制/删除后点保存才落盘）。
-	pending bool
+	// savedSnaps 是磁盘上最后保存的那份命令。dirty() 拿卡片当前值和它比：
+	// 新增又删掉这类回到原样的操作就不算未保存。
+	savedSnaps []commandSnap
 
 	// running 表示底栏的「试跑」有任务在跑：按钮据此换成进行态并停用。
 	running     *ui.Signal[bool]
@@ -138,9 +139,11 @@ func (a *app) openSettingsSection(section string) {
 			records:     ui.NewSignalFunc([]history.Record{}, recordsEqual),
 		}
 	}
-	// 窗口重新打开时清空命令库搜索，不让上次的关键词留在里面。
+	// 窗口重新打开时清空命令库搜索，不让上次的关键词留在里面；
+	// 磁盘上的配置可能刚重读过，未保存的比对基准跟着刷新。
 	if a.settingsUI.win == nil || !a.settingsUI.win.IsVisible() {
 		a.settingsUI.listQ.Set("")
+		a.settingsUI.markSaved()
 	}
 	a.settingsUI.section.Set(section)
 	a.settingsUI.route.Set(routeForSection(section))
@@ -510,7 +513,7 @@ func (su *settingsUI) commit() bool {
 		return false
 	}
 	su.a.settings = st
-	su.pending = false
+	su.markSaved()
 	su.syncGroups()
 	su.refreshDirty()
 	return true
@@ -583,12 +586,12 @@ func (su *settingsUI) saveCurrent() {
 		notifyFail("保存失败", err.Error())
 		return
 	}
-	// 内存里的 settings 已落盘（含新增/复制/删除），未保存提示可清除；
-	// 卡片字段本身的改动仍由 dirty 的逐字段比对负责。
-	su.pending = false
+	// 内存里的 settings 已落盘（含新增/删除），比对基准跟上；
+	// 卡片字段本身的改动仍由 dirty 相对基准比对负责。
+	su.markSaved()
 	su.refreshDirty()
-
 }
+
 func (su *settingsUI) apply() []config.Command {
 	cmds := make([]config.Command, 0, len(su.cards))
 	for i := range su.cards {
@@ -628,22 +631,94 @@ func (su *settingsUI) addCommand() {
 		notifyFail("创建命令失败", err.Error())
 		return
 	}
-	su.a.settings.Commands = append(su.apply(), config.Command{ID: id, Name: "新命令", Command: "echo hi", Notification: true})
-	su.pending = true
+	cmd := su.appendNewCommand(config.Command{ID: id, Name: "新命令", Command: "echo hi", Notification: true})
+	su.listQ.Set("")
 	su.selCmd.Set(id)
 	su.build()
 	// 这条可能从面板的「添加命令」触发，必须发到命令库窗口，否则提示落在
 	// 面板上、面板一失焦隐藏就没了（见 notifyInSettings）。
-	su.notifyInSettings("已新增，点「保存更改」后生效")
+	su.notifyInSettings(addedNotice(cmd.Group))
 	su.win.Show()
 }
 
-// dirty 报告卡片里是否有未提交的修改。
-// 按 ID 比对：卡片按分组/拖拽排序，和 settings.Commands 的下标不保证一致，
-// 早期按 i 比对会在顺序变化后误判成「没有修改」。
+// appendNewCommand 把新命令接到列表末尾，分组跟第一栏当前路由走：
+// 在某个分组里就归到那个分组，其余路由（全部命令、未分组、历史、设置）不分组。
+func (su *settingsUI) appendNewCommand(cmd config.Command) config.Command {
+	if g := su.routeGroup(); g != "" {
+		cmd.Group = &g
+	}
+	su.a.settings.Commands = append(su.apply(), cmd)
+	return cmd
+}
+
+func (su *settingsUI) routeGroup() string {
+	g, ok := strings.CutPrefix(su.route.Peek(), "group:")
+	if !ok {
+		return ""
+	}
+	return g
+}
+
+func addedNotice(group *string) string {
+	if group == nil {
+		return "已新增到未分组，点「保存更改」后生效"
+	}
+	return "已新增到「" + *group + "」，点「保存更改」后生效"
+}
+
+// markSaved 记下已落盘的 settings.Commands，作为「未保存」的比对基准。
+func (su *settingsUI) markSaved() {
+	su.savedSnaps = commandSnaps(su.a.settings.Commands)
+}
+
+// commandSnap 是「未保存」比对用的命令快照：只取界面能改的字段。
+// 分组和 workingDirectory 按落盘规则归一（去空白、空串等于没有）。
+type commandSnap struct {
+	id, name, command, group, dir             string
+	notification, autoExecute, hidden, direct bool
+}
+
+func snapOfCommand(c config.Command) commandSnap {
+	return commandSnap{
+		id:           c.ID,
+		name:         c.Name,
+		command:      c.Command,
+		group:        strings.TrimSpace(deref(c.Group)),
+		dir:          strings.TrimSpace(deref(c.WorkingDirectory)),
+		notification: c.Notification,
+		autoExecute:  c.AutoExecute,
+		hidden:       c.Hidden,
+		direct:       c.DirectExecution,
+	}
+}
+
+func snapOfCard(c *commandCard) commandSnap {
+	return commandSnap{
+		id:           c.id,
+		name:         c.name.Get(),
+		command:      c.command.Get(),
+		group:        strings.TrimSpace(c.group.Get()),
+		dir:          strings.TrimSpace(c.dir.Get()),
+		notification: c.notify.Get(),
+		autoExecute:  c.auto.Get(),
+		hidden:       c.hidden.Get(),
+		direct:       c.direct.Get(),
+	}
+}
+
+func commandSnaps(cmds []config.Command) []commandSnap {
+	out := make([]commandSnap, len(cmds))
+	for i, c := range cmds {
+		out[i] = snapOfCommand(c)
+	}
+	return out
+}
+
+// dirty 报告界面上的命令和磁盘上最后保存的不一样（含顺序）。
+// 跟已落盘快照比，不维护「改过没有」的标记：新增又删掉这种回到原样的操作
+// 不该再提示未保存。
 func (su *settingsUI) dirty() bool {
-	// 先读信号再判断 pending：否则 pending 为 true 时提前返回，
-	// 「未保存」提示没有订阅任何信号，保存/还原后不会消失。
+	// 先读信号：否则提前返回时「未保存」提示没有订阅任何信号，保存/还原后不会消失。
 	if su.rev != nil {
 		su.rev.Get()
 	}
@@ -651,37 +726,11 @@ func (su *settingsUI) dirty() bool {
 	if su.cardsSig != nil {
 		cards = su.cardsSig.Get()
 	}
-	if su.pending {
+	if len(cards) != len(su.savedSnaps) {
 		return true
 	}
-	cmds := su.a.settings.Commands
-	if len(cmds) != len(cards) {
-		return true
-	}
-	byID := make(map[string]config.Command, len(cmds))
-	for _, c := range cmds {
-		byID[c.ID] = c
-	}
-	for _, c := range cards {
-		cm, ok := byID[c.id]
-		if !ok {
-			return true
-		}
-		group := ""
-		if cm.Group != nil {
-			group = *cm.Group
-		}
-		if c.name.Get() != cm.Name || c.command.Get() != cm.Command ||
-			c.group.Get() != group || c.notify.Get() != cm.Notification ||
-			c.auto.Get() != cm.AutoExecute || c.hidden.Get() != cm.Hidden ||
-			c.direct.Get() != cm.DirectExecution {
-			return true
-		}
-		dir := ""
-		if cm.WorkingDirectory != nil {
-			dir = *cm.WorkingDirectory
-		}
-		if c.dir.Get() != dir {
+	for i, c := range cards {
+		if snapOfCard(c) != su.savedSnaps[i] {
 			return true
 		}
 	}
@@ -718,16 +767,22 @@ func (su *settingsUI) deleteCard(i int) {
 
 // confirmDelete 执行删除（确认已由原生弹窗完成）。
 func (su *settingsUI) confirmDelete() {
-	i := su.deleteIdx
-	cmds := su.apply()
-	if i < 0 || i >= len(cmds) {
+	if !su.deleteCommandAt(su.deleteIdx) {
 		return
 	}
-	su.a.settings.Commands = append(cmds[:i:i], cmds[i+1:]...)
-	su.pending = true
 	su.build()
 	su.win.Show()
 	notify("已删除，点「保存更改」后生效")
+}
+
+// deleteCommandAt 从内存里删掉第 i 条命令，其余卡片上的未保存编辑跟着留在内存里。
+func (su *settingsUI) deleteCommandAt(i int) bool {
+	cmds := su.apply()
+	if i < 0 || i >= len(cmds) {
+		return false
+	}
+	su.a.settings.Commands = append(cmds[:i:i], cmds[i+1:]...)
+	return true
 }
 
 func (su *settingsUI) importSettings() {
@@ -751,7 +806,7 @@ func (su *settingsUI) importSettings() {
 		return
 	}
 	su.a.settings = st
-	su.pending = false
+	su.markSaved()
 	su.build()
 	su.win.Show()
 	notify("已导入 " + paths[0])

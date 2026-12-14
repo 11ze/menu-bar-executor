@@ -9,7 +9,7 @@ import (
 // 头部只留应用名：状态和「未保存」都搬走了，别再长回来。
 func TestHeaderShowsOnlyAppName(t *testing.T) {
 	a := newTestApp(t)
-	su := &settingsUI{a: a, pending: true} // pending 为真即「有未保存的修改」
+	su := &settingsUI{a: a}
 	tt := ui.NewTester(func() { su.headerBar() }, 600, 60)
 	defer tt.Close()
 	tt.Frame()

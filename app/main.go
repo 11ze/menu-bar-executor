@@ -1118,6 +1118,8 @@ func (a *app) reloadFromDisk() {
 		a.rebuild()
 	}
 	if su := a.settingsUI; su != nil && su.win != nil && su.win.IsVisible() {
+		// 卡片换成磁盘上的内容，比对基准也要跟着换，否则会被当成未保存的修改。
+		su.markSaved()
 		su.build()
 		su.refreshHistory()
 	}

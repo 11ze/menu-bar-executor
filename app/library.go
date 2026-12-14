@@ -1112,7 +1112,7 @@ func indexOfCommand(cards []*commandCard, id string) int {
 
 // resetCards 用已保存配置回填卡片，保留窗口与选中。
 func (su *settingsUI) resetCards() {
-	su.pending = false
+	su.markSaved()
 	su.build()
 }
 
@@ -1128,7 +1128,7 @@ func (su *settingsUI) restoreCards() {
 			break
 		}
 	}
-	su.pending = false
+	su.markSaved()
 	su.build()
 	if prevID == "" || indexOfCommand(su.cards, prevID) >= 0 {
 		return
