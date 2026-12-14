@@ -13,7 +13,7 @@ import (
 
 // 「未保存」提示依赖 dirty() 的订阅：基准变了也要重新判断，
 // 否则新增又删掉回到原样后提示不会消失。
-func TestDirtyBadgeTracksBaseline(t *testing.T) {
+func TestDirtyTracksBaseline(t *testing.T) {
 	su := &settingsUI{
 		a:        &app{settings: config.Settings{}},
 		rev:      ui.NewSignal(0),
@@ -43,7 +43,7 @@ func TestDirtyBadgeTracksBaseline(t *testing.T) {
 	}
 }
 
-func TestDirtyBadgeTracksFieldEdits(t *testing.T) {
+func TestDirtyTracksFieldEdits(t *testing.T) {
 	cmd := config.Command{ID: "a", Name: "one", Command: "echo one", Notification: true}
 	st := config.Settings{Commands: []config.Command{cmd}}
 	card := newCard(&cmd)
@@ -408,9 +408,9 @@ func TestCloseChoiceDoesNotToastOnSave(t *testing.T) {
 // 窗口还开着的时候保存必须给反馈，否则不知道存上没有。点的是底栏那个真按钮，
 // 不是直接调函数，这样「按钮绑到哪个回调」也一起被盯住。
 func TestSaveChangesButtonToasts(t *testing.T) {
-	stubLoginItem(t, false, nil)
-	su := bareSettingsUI(newTestApp(t))
-	card := dryRunCard("试跑用")
+	a, su := savedLibraryUI(t, diskCmd(idA, "试跑用"))
+	card := su.cards[0]
+	card.name.Set("改过的名字")
 	tt := ui.NewTester(func() { su.inspectorFor(card) }, 512, 620)
 	defer tt.Close()
 	tt.Frame()
@@ -421,6 +421,9 @@ func TestSaveChangesButtonToasts(t *testing.T) {
 	tt.Frame()
 	if _, ok := savedToast(tt); !ok {
 		t.Error("保存成功没有提示")
+	}
+	if got := loadCommands(t, a); len(got) != 1 || got[0].Name != "改过的名字" {
+		t.Errorf("磁盘 = %+v，想要点按钮后落盘当前条", got)
 	}
 }
 
@@ -439,8 +442,8 @@ func TestCommitDoesNotToast(t *testing.T) {
 	}
 
 	saveKey := stripCommentLines(funcBody(t, "library.go", "func (su *settingsUI) shortcuts() {"))
-	if !strings.Contains(saveKey, "su.commitAndNotify()") {
-		t.Error("⌘S 没走 commitAndNotify：保存完不会有反馈")
+	if !strings.Contains(saveKey, "su.saveSelectedCard()") {
+		t.Error("⌘S 没走 saveSelectedCard：保存完不会有反馈，还会替别的命令落盘")
 	}
 }
 

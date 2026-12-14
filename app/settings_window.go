@@ -35,9 +35,9 @@ type settingsUI struct {
 	autoCheck    *ui.Signal[bool]
 	autoDownload *ui.Signal[bool]
 
-	// savedSnaps 是磁盘上最后保存的那份命令。dirty() 拿卡片当前值和它比：
-	// 新增又删掉这类回到原样的操作就不算未保存。
-	savedSnaps []commandSnap
+	// savedCmds 是磁盘上最后保存的那份命令（深拷贝）。dirty 按 id 拿卡片当前值和
+	// 它比：新增又删掉这类回到原样的操作就不算未保存，改一条也不牵连别条。
+	savedCmds []config.Command
 
 	// running 表示底栏的「试跑」有任务在跑：按钮据此换成进行态并停用。
 	running     *ui.Signal[bool]
@@ -308,7 +308,7 @@ func (su *settingsUI) syncGroups() {
 	}
 }
 
-// refreshDirty 通知界面重新判断「未保存」：提交、还原等只改 settings 的场景没有卡片信号变化。
+// refreshDirty 通知界面重新判断「未保存」：只改 settings 不提卡片信号的那些路径靠它刷新。
 func (su *settingsUI) refreshDirty() {
 	if su.rev != nil {
 		su.rev.Set(su.rev.Peek() + 1)
@@ -490,13 +490,12 @@ func cmdIDPrefix(id string) string {
 	return "ID " + id
 }
 
-// commit 把内存里的改动写盘，返回有没有写成功。
+// commit 把整张命令表写盘，返回有没有写成功：「保存并关闭」走它。
 //
-// 成功时不弹提示：提示归调用方（commitAndNotify）。「保存并关闭」那条路上
-// 窗口紧接着就藏起来，弹了也没人看得见（见 status_toast.go 的寿命说明）。
-// 失败仍在这里直接弹常驻红提示：只有这里知道是登录项还是写盘出的问题，
-// 调用方没有第二处能说清。调用方据返回值决定要不要关窗——失败时窗口得
-// 留着，否则那条红提示跟着窗口一起消失。
+// 成功时不弹提示：那条路上窗口紧接着就藏起来，弹了也没人看得见（见 status_toast.go
+// 的寿命说明）。失败仍在这里直接弹常驻红提示：只有这里知道是登录项还是写盘出的
+// 问题，调用方没有第二处能说清。调用方据返回值决定要不要关窗——失败时窗口得留着，
+// 否则那条红提示跟着窗口一起消失。
 func (su *settingsUI) commit() bool {
 	cmds := su.apply()
 	st := su.a.settings
@@ -516,17 +515,6 @@ func (su *settingsUI) commit() bool {
 	su.markSaved()
 	su.syncGroups()
 	su.refreshDirty()
-	return true
-}
-
-// commitAndNotify 保存并报告结果，给窗口还开着时的保存入口用：⌘S 和
-// 「保存更改」都是这种。「保存并关闭」不走它——那条路上窗口马上就藏起来，
-// 提示没人看得见（toast 计时照跑，几秒后静默过期），窗口关掉本身就是结果。
-func (su *settingsUI) commitAndNotify() bool {
-	if !su.commit() {
-		return false
-	}
-	su.markPrefsSaved()
 	return true
 }
 
@@ -553,17 +541,17 @@ func (su *settingsUI) setAutoDownloadPref() {
 	su.markPrefsSaved()
 }
 
-// markPrefsSaved 是「已落盘」的统一提示：设置分区的偏好项、以及窗口还开着
-// 时的保存（commitAndNotify）都用它，措辞和时间格式只有一处。
+// markPrefsSaved 是「已落盘」的统一提示：设置分区的偏好项、以及窗口还开着时的
+// 保存（保存当前条、⌘S）都用它，措辞和时间格式只有一处。
 func (su *settingsUI) markPrefsSaved() {
 	notify("已保存 " + time.Now().Format("15:04:05"))
 }
 
 // prefsChanged 把设置分区的偏好项立刻落盘。设置分区没有保存按钮（commit 只在命令分区
 // 和检查器里能触发），拨完开关不落盘等于什么都没发生。
-// 只写这几项、不碰 Commands：检查器里未保存的编辑不能被顺带提交。
+// 命令表写磁盘真相，工作副本不换：检查器里未保存的编辑和新增行不能被顺带提交或抹掉。
 func (su *settingsUI) prefsChanged() {
-	st := su.a.settings
+	st := su.diskSettings()
 	su.prefsFromSignals(&st)
 	// 先落系统登录项再写文件，系统调用失败就保持原状（同 commit）。
 	if err := su.a.syncLaunchAtLogin(st.LaunchAtLogin); err != nil {
@@ -576,26 +564,51 @@ func (su *settingsUI) prefsChanged() {
 		notifyFail("保存失败", err.Error())
 		return
 	}
-	su.a.settings = st
+	su.prefsFromSignals(&su.a.settings)
 	su.markPrefsSaved()
 }
 
-// saveCurrent 把 a.settings 原样写盘（不经过卡片合并），用于新增/删除后。
+// saveCurrent 用于排序、换组、分组改名与分组显隐这些即时落盘的动作。写盘只带磁盘真相
+// （结构改动已经同步进快照），卡片上还没点「保存更改」的字段编辑留在内存里。
 func (su *settingsUI) saveCurrent() {
-	if err := su.a.saveSettings(su.a.settings); err != nil {
+	st := su.diskSettings()
+	if err := su.a.saveSettings(st); err != nil {
 		notifyFail("保存失败", err.Error())
 		return
 	}
-	// 内存里的 settings 已落盘（含新增/删除），比对基准跟上；
-	// 卡片字段本身的改动仍由 dirty 相对基准比对负责。
-	su.markSaved()
+	su.savedCmds = cloneCommands(st.Commands)
 	su.refreshDirty()
 }
 
-func (su *settingsUI) apply() []config.Command {
+// diskSettings 是设置分区写盘的整份设置：命令表取磁盘真相，偏好项由调用方填。
+func (su *settingsUI) diskSettings() config.Settings {
+	st := su.a.settings
+	st.Commands = su.diskCommands()
+	return st
+}
+
+// diskCommands 是即时落盘要写的命令表：以磁盘快照打底——顺序与分组归属已由对应的
+// 结构动作同步进快照——只把工作副本里还没保存过的新增行原样补在末尾。
+func (su *settingsUI) diskCommands() []config.Command {
+	out := cloneCommands(su.savedCmds)
+	for _, c := range su.a.settings.Commands {
+		if _, ok := su.savedCmd(c.ID); !ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// apply 用卡片当前值重建整张命令表（顺序跟卡片一致）。
+func (su *settingsUI) apply() []config.Command { return su.applyExcept("") }
+
+// applyExcept 同上，但跳过 skipID 那条：删掉它以后内存副本里就不该再有它。
+func (su *settingsUI) applyExcept(skipID string) []config.Command {
 	cmds := make([]config.Command, 0, len(su.cards))
-	for i := range su.cards {
-		c := su.cards[i]
+	for _, c := range su.cards {
+		if skipID != "" && c.id == skipID {
+			continue
+		}
 		var old config.Command
 		for _, x := range su.a.settings.Commands {
 			if x.ID == c.id {
@@ -603,26 +616,32 @@ func (su *settingsUI) apply() []config.Command {
 				break
 			}
 		}
-		old.ID = c.id
-		old.Name = c.name.Peek()
-		old.Command = c.command.Peek()
-		if g := strings.TrimSpace(c.group.Peek()); g != "" {
-			old.Group = &g
-		} else {
-			old.Group = nil
-		}
-		old.Notification = c.notify.Peek()
-		old.AutoExecute = c.auto.Peek()
-		old.Hidden = c.hidden.Peek()
-		if d := strings.TrimSpace(c.dir.Peek()); d != "" {
-			old.WorkingDirectory = &d
-		} else {
-			old.WorkingDirectory = nil
-		}
-		old.DirectExecution = c.direct.Peek()
-		cmds = append(cmds, old)
+		cmds = append(cmds, commandOfCard(c, old))
 	}
 	return cmds
+}
+
+// commandOfCard 用卡片上的当前值盖住 base，得到这一条要落盘的命令。
+// 分组和工作目录按落盘规则归一：去空白，空串等于没有。
+func commandOfCard(c *commandCard, base config.Command) config.Command {
+	base.ID = c.id
+	base.Name = c.name.Peek()
+	base.Command = c.command.Peek()
+	if g := strings.TrimSpace(c.group.Peek()); g != "" {
+		base.Group = &g
+	} else {
+		base.Group = nil
+	}
+	base.Notification = c.notify.Peek()
+	base.AutoExecute = c.auto.Peek()
+	base.Hidden = c.hidden.Peek()
+	if d := strings.TrimSpace(c.dir.Peek()); d != "" {
+		base.WorkingDirectory = &d
+	} else {
+		base.WorkingDirectory = nil
+	}
+	base.DirectExecution = c.direct.Peek()
+	return base
 }
 
 func (su *settingsUI) addCommand() {
@@ -668,19 +687,165 @@ func addedNotice(group *string) string {
 
 // markSaved 记下已落盘的 settings.Commands，作为「未保存」的比对基准。
 func (su *settingsUI) markSaved() {
-	su.savedSnaps = commandSnaps(su.a.settings.Commands)
+	su.savedCmds = cloneCommands(su.a.settings.Commands)
+}
+
+// cloneCommands 深拷贝命令列表：Group 与 WorkingDirectory 是指针，只复制切片会和
+// 内存里的工作副本共用，卡片一改基准就跟着变。
+func cloneCommands(cmds []config.Command) []config.Command {
+	if cmds == nil {
+		return nil
+	}
+	out := make([]config.Command, len(cmds))
+	for i, c := range cmds {
+		if c.Group != nil {
+			g := *c.Group
+			c.Group = &g
+		}
+		if c.WorkingDirectory != nil {
+			d := *c.WorkingDirectory
+			c.WorkingDirectory = &d
+		}
+		out[i] = c
+	}
+	return out
+}
+
+// cardByID 按 id 找卡片；id 为空或不在列表里返回 nil。
+func (su *settingsUI) cardByID(id string) *commandCard {
+	if i := indexOfCommand(su.cards, id); i >= 0 {
+		return su.cards[i]
+	}
+	return nil
+}
+
+// saveCard 只把这一条写盘：以磁盘快照打底，目标那条换成卡片当前值（新增行按卡片
+// 当前顺序插进去），别的卡片改没改都不跟着落盘。没改动可存返回 false。
+func (su *settingsUI) saveCard(id string) bool {
+	c := su.cardByID(id)
+	if c == nil || !su.cardDirty(c) {
+		return false
+	}
+	st := su.a.settings
+	st.Commands = su.commandsWith(id)
+	if err := su.a.saveSettings(st); err != nil {
+		notifyFail("保存失败", err.Error())
+		return false
+	}
+	su.a.settings = st
+	su.markSaved()
+	// 重建窗口时卡片是从 a.settings.Commands 长的，这里得把别条未保存的编辑留在副本里。
+	su.a.settings.Commands = su.apply()
+	su.syncGroups()
+	su.refreshDirty()
+	return true
+}
+
+// commandsWith 是「保存当前条」要写盘的那张表：按卡片当前顺序排，目标那条用卡片
+// 上的值，其余用磁盘快照里的原值，还没保存过的新增行不进表；磁盘上有而卡片里
+// 没有的补在末尾，免得一次单条保存把它们从盘上抹掉。
+func (su *settingsUI) commandsWith(id string) []config.Command {
+	out := make([]config.Command, 0, len(su.cards)+1)
+	seen := make(map[string]bool, len(su.cards))
+	for _, c := range su.cards {
+		seen[c.id] = true
+		saved, ok := su.savedCmd(c.id)
+		if c.id == id {
+			out = append(out, commandOfCard(c, saved))
+			continue
+		}
+		if ok {
+			out = append(out, saved)
+		}
+	}
+	for _, s := range su.savedCmds {
+		if !seen[s.ID] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// saveSelectedCard 是 ⌘S：只保存当前选中的那条，别条没保存的改动留在界面上。
+func (su *settingsUI) saveSelectedCard() bool {
+	id := ""
+	if su.selCmd != nil {
+		id = su.selCmd.Peek()
+	}
+	if !su.saveCard(id) {
+		return false
+	}
+	su.markPrefsSaved()
+	return true
+}
+
+// undoCard 把这一条退回磁盘上的样子；还没保存过的新增行没有「原样」，撤销就是把它
+// 从列表里拿掉。别的命令的未保存改动不动。干净的条没东西可撤，返回 false。
+func (su *settingsUI) undoCard(id string) bool {
+	c := su.cardByID(id)
+	if c == nil || !su.cardDirty(c) {
+		return false
+	}
+	if saved, ok := su.savedCmd(id); ok {
+		fillCard(c, saved)
+		su.a.settings.Commands = su.apply()
+		su.syncGroups()
+		su.refreshDirty()
+		return true
+	}
+	idx := indexOfCommand(su.cards, id)
+	rest := make([]*commandCard, 0, len(su.cards)-1)
+	rest = append(rest, su.cards[:idx]...)
+	rest = append(rest, su.cards[idx+1:]...)
+	su.cards = rest
+	if su.cardsSig != nil {
+		su.cardsSig.Set(rest)
+	}
+	su.a.settings.Commands = su.apply()
+	if su.selCmd != nil && su.selCmd.Peek() == id {
+		su.selectNearby(idx)
+	}
+	su.syncGroups()
+	su.refreshDirty()
+	return true
+}
+
+// selectNearby 在列表里第 i 张卡片没了以后选中补上位置的那条，没了就选前一条。
+func (su *settingsUI) selectNearby(i int) {
+	if su.selCmd == nil {
+		return
+	}
+	switch {
+	case len(su.cards) == 0:
+		su.selCmd.Set("")
+	case i >= len(su.cards):
+		su.selCmd.Set(su.cards[len(su.cards)-1].id)
+	default:
+		su.selCmd.Set(su.cards[i].id)
+	}
+}
+
+// fillCard 把磁盘上的一条命令回填到卡片，不重建窗口。
+func fillCard(c *commandCard, cmd config.Command) {
+	c.name.Set(cmd.Name)
+	c.command.Set(cmd.Command)
+	c.group.Set(deref(cmd.Group))
+	c.notify.Set(cmd.Notification)
+	c.auto.Set(cmd.AutoExecute)
+	c.hidden.Set(cmd.Hidden)
+	c.dir.Set(deref(cmd.WorkingDirectory))
+	c.direct.Set(cmd.DirectExecution)
 }
 
 // commandSnap 是「未保存」比对用的命令快照：只取界面能改的字段。
 // 分组和 workingDirectory 按落盘规则归一（去空白、空串等于没有）。
 type commandSnap struct {
-	id, name, command, group, dir             string
+	name, command, group, dir                 string
 	notification, autoExecute, hidden, direct bool
 }
 
 func snapOfCommand(c config.Command) commandSnap {
 	return commandSnap{
-		id:           c.ID,
 		name:         c.Name,
 		command:      c.Command,
 		group:        strings.TrimSpace(deref(c.Group)),
@@ -694,7 +859,6 @@ func snapOfCommand(c config.Command) commandSnap {
 
 func snapOfCard(c *commandCard) commandSnap {
 	return commandSnap{
-		id:           c.id,
 		name:         c.name.Get(),
 		command:      c.command.Get(),
 		group:        strings.TrimSpace(c.group.Get()),
@@ -706,47 +870,78 @@ func snapOfCard(c *commandCard) commandSnap {
 	}
 }
 
-func commandSnaps(cmds []config.Command) []commandSnap {
-	out := make([]commandSnap, len(cmds))
-	for i, c := range cmds {
-		out[i] = snapOfCommand(c)
-	}
-	return out
-}
-
-// dirty 报告界面上的命令和磁盘上最后保存的不一样（含顺序）。
-// 跟已落盘快照比，不维护「改过没有」的标记：新增又删掉这种回到原样的操作
-// 不该再提示未保存。
-func (su *settingsUI) dirty() bool {
-	// 先读信号：否则提前返回时「未保存」提示没有订阅任何信号，保存/还原后不会消失。
+// cardDirty 报告这张命令卡片和磁盘上那条不一样；磁盘上还没有的就是新增行。
+func (su *settingsUI) cardDirty(c *commandCard) bool {
+	// 先读信号：否则提前返回时「未保存」标记没有订阅任何信号，保存/撤销后不会消失。
 	if su.rev != nil {
 		su.rev.Get()
 	}
-	cards := su.cards
-	if su.cardsSig != nil {
-		cards = su.cardsSig.Get()
-	}
-	if len(cards) != len(su.savedSnaps) {
+	saved, ok := su.savedCmd(c.id)
+	if !ok {
 		return true
 	}
-	for i, c := range cards {
-		if snapOfCard(c) != su.savedSnaps[i] {
-			return true
+	return snapOfCard(c) != snapOfCommand(saved)
+}
+
+// cardIsNew 报告这条命令还没写进磁盘（新增后没保存过）。
+func (su *settingsUI) cardIsNew(c *commandCard) bool {
+	if su.rev != nil {
+		su.rev.Get()
+	}
+	_, ok := su.savedCmd(c.id)
+	return !ok
+}
+
+func (su *settingsUI) savedCmd(id string) (config.Command, bool) {
+	for _, c := range su.savedCmds {
+		if c.ID == id {
+			return c, true
 		}
 	}
-	return false
+	return config.Command{}, false
+}
+
+// listCards 是当前列表里的卡片：视图挂载时读信号，测试里直接看 cards。
+func (su *settingsUI) listCards() []*commandCard {
+	if su.cardsSig != nil {
+		return su.cardsSig.Get()
+	}
+	return su.cards
+}
+
+// dirtyCount 数还有几条命令没保存（含没保存过的新增行）：侧栏那个数字就是它。
+func (su *settingsUI) dirtyCount() int {
+	if su.rev != nil {
+		su.rev.Get()
+	}
+	n := 0
+	for _, c := range su.listCards() {
+		if su.cardDirty(c) {
+			n++
+		}
+	}
+	return n
+}
+
+// dirty 报告有没有没保存的改动：关窗确认只看它，具体几条问 dirtyCount。
+func (su *settingsUI) dirty() bool { return su.dirtyCount() > 0 }
+
+// closeConfirmMessage 说清有几条命令没保存：数的是全局条数，不只是当前这条。
+func (su *settingsUI) closeConfirmMessage() string {
+	return "有 " + strconv.Itoa(su.dirtyCount()) + " 条命令的修改未保存，仍要关闭吗？"
 }
 
 // deleteCard 删除前确认，避免误删。走原生 NSAlert sheet，与旧版
 // CommandInspectorView 的 .alert("删除命令？") 一致。
 func (su *settingsUI) deleteCard(i int) {
-	cmds := su.apply()
-	if i < 0 || i >= len(cmds) {
+	cards := su.listCards()
+	if i < 0 || i >= len(cards) {
 		return
 	}
-	name := strings.TrimSpace(cmds[i].Name)
+	card := cards[i]
+	name := strings.TrimSpace(card.name.Peek())
 	if name == "" {
-		name = cmds[i].Command
+		name = card.command.Peek()
 	}
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Parent:             su.win,
@@ -772,17 +967,40 @@ func (su *settingsUI) confirmDelete() {
 	}
 	su.build()
 	su.win.Show()
-	notify("已删除，点「保存更改」后生效")
+	notify("已删除")
 }
 
-// deleteCommandAt 从内存里删掉第 i 条命令，其余卡片上的未保存编辑跟着留在内存里。
+// deleteCommandAt 删掉第 i 条命令并立即落盘：写的是磁盘快照去掉这条，别的卡片上的
+// 未保存编辑只留在内存里。删的是还没保存过的新增行时磁盘原样不动。
 func (su *settingsUI) deleteCommandAt(i int) bool {
-	cmds := su.apply()
-	if i < 0 || i >= len(cmds) {
+	cards := su.listCards()
+	if i < 0 || i >= len(cards) {
 		return false
 	}
-	su.a.settings.Commands = append(cmds[:i:i], cmds[i+1:]...)
+	id := cards[i].id
+	live := su.applyExcept(id)
+	st := su.a.settings
+	st.Commands = withoutID(su.savedCmds, id)
+	if err := su.a.saveSettings(st); err != nil {
+		notifyFail("保存失败", err.Error())
+		return false
+	}
+	su.a.settings = st
+	su.markSaved()
+	su.a.settings.Commands = live
+	su.refreshDirty()
 	return true
+}
+
+// withoutID 从命令表里去掉指定 id 的那条。
+func withoutID(cmds []config.Command, id string) []config.Command {
+	out := make([]config.Command, 0, len(cmds))
+	for _, c := range cmds {
+		if c.ID != id {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func (su *settingsUI) importSettings() {

@@ -17,4 +17,3 @@
 - 推 tag 即发布，没有回头路：发版先跑 `./scripts/release.sh --dry-run` 看清计划。
 - 更新密钥成对换：`app/mygo.json` 的 `updates.publicKey` 与仓库 Secret
   `MYGO_UPDATER_PRIVATE_KEY`，漏一处已装的版本就收不到更新。
-- 改了视觉或交互，重跑 `./scripts/render-demo.sh --gif` 并提交 `assets/demo.gif`。

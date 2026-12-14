@@ -118,28 +118,6 @@ func TestEditThenDeleteAddedCommandIsNotDirty(t *testing.T) {
 	}
 }
 
-// 删掉的是磁盘上已有的命令：这是真的改动，删前改过它也一样要提示未保存。
-func TestDeleteSavedCommandIsDirty(t *testing.T) {
-	a := newTestApp(t)
-	a.settings = config.Settings{Commands: []config.Command{
-		{ID: "C1", Name: "第一条", Command: "echo 1", Notification: true},
-		{ID: "C2", Name: "第二条", Command: "echo 2", Notification: true},
-	}}
-	su := newLibraryUI(a)
-	su.markSaved()
-	dirty := ui.NewMemo(su.dirty)
-
-	su.cards[0].name.Set("随手改一下")
-	if !su.deleteCommandAt(indexOfCommand(su.cards, "C1")) {
-		t.Fatal("删除失败")
-	}
-	rebuildCards(su)
-	su.refreshDirty()
-	if !dirty.Get() {
-		t.Fatal("删掉已保存的命令应算未保存")
-	}
-}
-
 // 改了 A 的字段又删掉 B：A 的改动还在，仍要提示未保存。
 func TestEditOneDeleteAnotherIsDirty(t *testing.T) {
 	a := newTestApp(t)
@@ -203,7 +181,7 @@ func TestAddCommandKeepsGroupHidden(t *testing.T) {
 	}
 }
 
-// 落盘后「未保存」提示要消失，磁盘内容跟界面一致。
+// 落盘后不再算未保存，磁盘内容跟界面一致。
 // ID 用 UUID 形式：读盘时非 UUID 的 id 会被重新分配，看不出保存了什么。
 func TestSaveCurrentClearsDirty(t *testing.T) {
 	const c1, n1 = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"

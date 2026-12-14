@@ -4,6 +4,7 @@ import (
 	"log"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"menubar-executor/internal/palette"
@@ -64,6 +65,10 @@ var (
 	libTag          = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colSubtle), style.TextColor(colMuted))
 	libTagAuto      = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colSubtle), style.TextColor(colSelectedText))
 	libTagFailure   = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colPillErrBg), style.TextColor(colPillErrText))
+	libTagNew       = style.Of(libTag, style.Background(colSelection), style.BorderWidth(1), style.BorderColor(colSelectionBorder), style.TextColor(colSelectedText))
+	libDirtyDot     = style.Of(style.Width(6), style.Height(6), style.Radius(3), style.Background(colAccent), style.NoShrink(true))
+	libNavCount     = style.Of(style.Direction(style.Horizontal), style.MinWidth(18), style.Height(17), style.Padding(0, 5), style.Radius(9), style.Align(style.Center), style.Justify(style.Center), style.Background(colSelection), style.NoShrink(true))
+	libNavCountText = style.Of(style.FontSize(10.5), style.FontWeight(600), style.Font("monospace"), style.TextColor(colSelectedText))
 	libRow          = style.Of(style.Direction(style.Horizontal), style.Height(40), style.Padding(0, 12), style.Gap(10), style.Align(style.Center), style.Radius(8), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Transparent))
 	libRowSel       = style.Of(libRow, style.Background(colSelection), style.BorderColor(colSelectionBorder))
 	libRowDrop      = style.Of(libRow, style.Background(colSelection), style.BorderColor(colAccent))
@@ -221,7 +226,7 @@ func (su *settingsUI) commitGroup(name string) {
 func (su *settingsUI) shortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
 		if su.section.Get() == "commands" {
-			su.commitAndNotify()
+			su.saveSelectedCard()
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
@@ -253,7 +258,7 @@ func (su *settingsUI) requestClose() {
 			Parent:             su.win,
 			Type:               mygo.MessageWarning,
 			Title:              "放弃未保存的更改？",
-			Message:            "当前检查器有未保存的修改。",
+			Message:            su.closeConfirmMessage(),
 			Buttons:            []string{"保存并关闭", "放弃更改", "取消"},
 			DefaultButton:      0,
 			CancelButton:       2,
@@ -289,7 +294,7 @@ func (su *settingsUI) applyCloseChoice(button int) bool {
 
 // mygo 的 Text 放进带背景/固定高度的盒子后按基线排版，不会垂直居中；
 // 用 ButtonBase + centeredRow 自组按钮，高度/内边距完全可控。
-func (su *settingsUI) baseBtn(label string, h, px, bw float32, bg, fg, border, hover style.Color, fn func()) {
+func (su *settingsUI) baseBtn(label string, h, px, bw float32, bg, fg, border, hover style.Color, fn func()) ui.Element {
 	b := ui.ButtonBase().Style(style.Of(
 		style.Direction(style.Horizontal), style.Align(style.Center), style.Justify(style.Center),
 		style.NoShrink(true), style.Height(h), style.Padding(0, px), style.Radius(6),
@@ -300,23 +305,24 @@ func (su *settingsUI) baseBtn(label string, h, px, bw float32, bg, fg, border, h
 		ui.Text(label).Style(style.Of(style.FontSize(12), style.TextColor(fg), style.NoWrap(true)))
 	})
 	b.OnClick(fn)
+	return b
 }
 
-func (su *settingsUI) primaryBtn(label string, fn func()) {
-	su.baseBtn(label, 26, 12, 0, colAccent, style.RGB(255, 255, 255), style.Transparent, style.RGB(0, 113, 227), fn)
+func (su *settingsUI) primaryBtn(label string, fn func()) ui.Element {
+	return su.baseBtn(label, 26, 12, 0, colAccent, style.RGB(255, 255, 255), style.Transparent, style.RGB(0, 113, 227), fn)
 }
 
-func (su *settingsUI) secondaryBtn(label string, fn func()) {
-	su.baseBtn(label, 26, 12, 0, colSubtle, colText, style.Transparent, colLine, fn)
+func (su *settingsUI) secondaryBtn(label string, fn func()) ui.Element {
+	return su.baseBtn(label, 26, 12, 0, colSubtle, colText, style.Transparent, colLine, fn)
 }
 
-func (su *settingsUI) smallBtn(label string, fn func()) {
-	su.baseBtn(label, 24, 10, 1, style.Transparent, colMuted, colLine, colSubtle, fn)
+func (su *settingsUI) smallBtn(label string, fn func()) ui.Element {
+	return su.baseBtn(label, 24, 10, 1, style.Transparent, colMuted, colLine, colSubtle, fn)
 }
 
 // plainBtn 是检查器底栏/设置页用的无底色文字按钮，与 primaryBtn 同高，保证基线一致。
-func (su *settingsUI) plainBtn(label string, fn func()) {
-	su.baseBtn(label, 26, 10, 0, style.Transparent, colText, style.Transparent, colSubtle, fn)
+func (su *settingsUI) plainBtn(label string, fn func()) ui.Element {
+	return su.baseBtn(label, 26, 10, 0, style.Transparent, colText, style.Transparent, colSubtle, fn)
 }
 
 // playIcon 是检查器底栏「试跑」前的三角图标，对齐 site 的 PLAY_SVG。
@@ -351,16 +357,6 @@ func (su *settingsUI) runBtn(running func() bool, fn func()) {
 	})
 	b.OnClick(fn)
 	b.Disabled(running)
-}
-
-// dirtyBadge 显示「未保存」，避免编辑后忘记点保存。
-func (su *settingsUI) dirtyBadge() {
-	ui.Show(su.dirty, func() {
-		ui.Row().Style(style.Of(style.Direction(style.Horizontal), style.Gap(5), style.Align(style.Center))).Children(func() {
-			ui.Box().Style(style.Of(style.Width(6), style.Height(6), style.Radius(3), style.Background(colAccent)))
-			ui.Text("未保存").Style(style.Of(style.FontSize(10.5), style.FontWeight(500), style.TextColor(colAccent)))
-		})
-	})
 }
 
 // headerBar 是窗口自己的标题栏。红绿灯用原生的（TrafficLightPosition 挪进
@@ -398,7 +394,7 @@ func (su *settingsUI) sidebarLib() {
 			return style.Of()
 		})
 	}
-	nav := func(key string, icon *ui.SVG, label string) {
+	nav := func(key string, icon *ui.SVG, label string, count func() int) {
 		h := ui.NewSignal(false)
 		active := func() bool { return su.route.Get() == key }
 		ui.Row().Style(libNavRow, rowBg(active, h)).
@@ -417,13 +413,23 @@ func (su *settingsUI) sidebarLib() {
 					}
 					return libNavText
 				}))
+				if count == nil {
+					return
+				}
+				ui.Text("").Style(style.Of(style.Grow(1)))
+				// mygo 没有数字徽标控件，这个圆角计数胶囊只能自绘。
+				ui.Show(func() bool { return count() > 0 }, func() {
+					ui.Row().Style(libNavCount).Children(func() {
+						ui.Text(func() string { return strconv.Itoa(count()) }).Style(libNavCountText)
+					})
+				})
 			})
 	}
 
 	ui.Column().Style(libSide, sideBg).Children(func() {
 		ui.ScrollView().Style(style.Of(style.Grow(1), style.Height(0))).Children(func() {
 			ui.Column().Style(libSideScroll).Children(func() {
-				nav("all", iconTerminal, "全部命令")
+				nav("all", iconTerminal, "全部命令", su.dirtyCount)
 
 				ui.Row().Style(style.Of(style.Direction(style.Horizontal), style.Padding(18, 10, 6, 10), style.Align(style.Center), style.Gap(6))).Children(func() {
 					ui.Text("分组").Style(style.Of(style.FontSize(11.5), style.FontWeight(600), style.TextColor(colMuted), style.Grow(1)))
@@ -542,8 +548,8 @@ func (su *settingsUI) sidebarLib() {
 			ui.Divider()
 		})
 		ui.Column().Style(style.Of(style.Padding(10, 10, 10, 10), style.Gap(2))).Children(func() {
-			nav("history", iconClock, "执行历史")
-			nav("settings", iconSliders, "设置")
+			nav("history", iconClock, "执行历史", nil)
+			nav("settings", iconSliders, "设置", nil)
 		})
 	})
 }
@@ -707,6 +713,12 @@ func (su *settingsUI) listRow(c *commandCard, r ui.ListRow) {
 			ui.Show(c.direct, func() { ui.Text("直接").Style(libTag) })
 			ui.Show(c.auto, func() { ui.Text("自动").Style(libTagAuto) })
 			ui.Show(c.hidden, func() { ui.Text("已隐藏").Style(libTag) })
+			// 行尾标记：没保存过的新行贴「新增」，改过的行点个圆点，两者互斥。
+			ui.Show(func() bool { return su.cardIsNew(c) }, func() { ui.Text("新增").Style(libTagNew) })
+			ui.Show(func() bool { return su.cardDirty(c) && !su.cardIsNew(c) }, func() {
+				// mygo 没有徽标/圆点控件，图标控件又不吃主题着色，这个 6pt 圆点只能自绘。
+				ui.Box().Label("未保存").Style(libDirtyDot)
+			})
 		})
 	})
 }
@@ -780,14 +792,16 @@ func (su *settingsUI) inspectorFor(c *commandCard) {
 				}
 			})
 			ui.Text("").Style(style.Of(style.Grow(1)))
-			su.dirtyBadge()
 			su.plainBtn("撤销", func() {
-				// 撤销本次全部未保存修改（含新增、删除）：只回填卡片信号，不重建窗口。
-				su.a.loadSettings()
-				su.restoreCards()
-				notify("已撤销")
-			})
-			su.primaryBtn("保存更改", func() { su.commitAndNotify() })
+				if su.undoCard(c.id) {
+					notify("已撤销")
+				}
+			}).Disabled(func() bool { return !su.cardDirty(c) })
+			su.primaryBtn("保存更改", func() {
+				if su.saveCard(c.id) {
+					su.markPrefsSaved()
+				}
+			}).Disabled(func() bool { return !su.cardDirty(c) })
 		})
 	})
 }
@@ -1116,36 +1130,6 @@ func (su *settingsUI) resetCards() {
 	su.build()
 }
 
-// restoreCards 还原到已保存配置，并尽量留在第三栏。
-// 被还原掉的多是新增或副本命令，原 ID 不再存在；此时按原位置选择相邻命令，
-// 避免右侧编辑栏退回“选择一条命令”的空状态。
-func (su *settingsUI) restoreCards() {
-	prevID := su.selCmd.Peek()
-	prevIndex := -1
-	for i, c := range su.cards {
-		if c.id == prevID {
-			prevIndex = i
-			break
-		}
-	}
-	su.markSaved()
-	su.build()
-	if prevID == "" || indexOfCommand(su.cards, prevID) >= 0 {
-		return
-	}
-	if len(su.cards) == 0 {
-		return
-	}
-	idx := prevIndex
-	if idx < 0 {
-		idx = 0
-	}
-	if idx >= len(su.cards) {
-		idx = len(su.cards) - 1
-	}
-	su.selCmd.Set(su.cards[idx].id)
-}
-
 // selectCommand 选中命令；列表按 ID 记录选中，无需再同步下标。
 func (su *settingsUI) selectCommand(id string) {
 	su.selCmd.Set(id)
@@ -1191,12 +1175,8 @@ func (su *settingsUI) renameGroup(oldName, newName string) {
 			su.a.settings.HiddenGroups[i] = newName
 		}
 	}
-	for i := range su.a.settings.Commands {
-		if p := su.a.settings.Commands[i].Group; p != nil && strings.TrimSpace(*p) == oldName {
-			v := newName
-			su.a.settings.Commands[i].Group = &v
-		}
-	}
+	renameGroupIn(su.a.settings.Commands, oldName, newName)
+	renameGroupIn(su.savedCmds, oldName, newName)
 	su.saveCurrent()
 	su.remapCardGroups(oldName, newName)
 	su.syncGroups()
@@ -1227,11 +1207,8 @@ func (su *settingsUI) deleteGroup(name string) {
 	}
 	su.a.settings.GroupOrder = order
 	su.a.settings.HiddenGroups = palette.PruneHiddenGroups(su.a.settings.HiddenGroups, su.a.settings.Commands, order)
-	for i := range su.a.settings.Commands {
-		if p := su.a.settings.Commands[i].Group; p != nil && strings.TrimSpace(*p) == name {
-			su.a.settings.Commands[i].Group = nil
-		}
-	}
+	renameGroupIn(su.a.settings.Commands, name, "")
+	renameGroupIn(su.savedCmds, name, "")
 	su.saveCurrent()
 	su.remapCardGroups(name, "")
 	su.syncGroups()
@@ -1272,19 +1249,38 @@ func (su *settingsUI) setCommandGroup(c *commandCard, group string) bool {
 		return false
 	}
 	c.group.Set(group)
-	for i := range su.a.settings.Commands {
-		if su.a.settings.Commands[i].ID != c.id {
-			continue
-		}
-		if group == "" {
-			su.a.settings.Commands[i].Group = nil
-		} else {
-			g := group
-			su.a.settings.Commands[i].Group = &g
-		}
-		break
-	}
+	setGroupIn(su.a.settings.Commands, c.id, group)
+	setGroupIn(su.savedCmds, c.id, group)
 	return true
+}
+
+// groupPtr 把分组名变成 Command.Group 要的形式：空串等于不分组。
+func groupPtr(group string) *string {
+	if group == "" {
+		return nil
+	}
+	g := group
+	return &g
+}
+
+// renameGroupIn 把 cmds 里属于 oldName 的分组改到 newName（空串＝移到未分组）。
+func renameGroupIn(cmds []config.Command, oldName, newName string) {
+	for i := range cmds {
+		if p := cmds[i].Group; p != nil && strings.TrimSpace(*p) == oldName {
+			cmds[i].Group = groupPtr(newName)
+		}
+	}
+}
+
+// setGroupIn 改 cmds 里某条命令的分组。工作副本和磁盘快照都要改：换组是即时落盘的
+// 结构动作，落盘只带磁盘真相。
+func setGroupIn(cmds []config.Command, id, group string) {
+	for i := range cmds {
+		if cmds[i].ID == id {
+			cmds[i].Group = groupPtr(group)
+			return
+		}
+	}
 }
 
 // moveCommandTo 把命令拖到目标命令的位置：落点在目标行下半区就排在它后面。
@@ -1340,8 +1336,31 @@ func (su *settingsUI) applyCommandOrder(cards []*commandCard) {
 		cmds = append(cmds, cmd)
 	}
 	su.a.settings.Commands = cmds
+	su.savedCmds = orderLike(cmds, su.savedCmds)
 	su.cards = cards
 	su.cardsSig.Set(cards)
 	su.saveCurrent()
 	su.a.rebuild()
+}
+
+// orderLike 按 order 的 ID 顺序重排 cmds，order 里没有的条目按原顺序补在末尾。
+func orderLike(order, cmds []config.Command) []config.Command {
+	byID := make(map[string]config.Command, len(cmds))
+	for _, c := range cmds {
+		byID[c.ID] = c
+	}
+	out := make([]config.Command, 0, len(cmds))
+	for _, o := range order {
+		if c, ok := byID[o.ID]; ok {
+			out = append(out, c)
+			delete(byID, o.ID)
+		}
+	}
+	for _, c := range cmds {
+		if _, ok := byID[c.ID]; ok {
+			out = append(out, c)
+			delete(byID, c.ID)
+		}
+	}
+	return out
 }
