@@ -72,9 +72,25 @@ type commandCard struct {
 	direct  *ui.Signal[bool]
 }
 
-// openSettings 打开「设置」分区：托盘「设置」、⌘,、首次启动都走这里，
+// openSettings 打开「设置」分区：首次启动走这里，
 // 与旧版 LibraryWindowController.show(route: .settings) 一致。
 func (a *app) openSettings() { a.openSettingsSection("settings") }
+
+// openLibraryWindow 是托盘「设置」与 ⌘, 的入口：窗口没开着时落「全部命令」，
+// 已经开着时只提到前台，不切走用户正在看的侧栏。
+func (a *app) openLibraryWindow() {
+	if settingsWindowVisible(a.settingsUI) {
+		log.Printf("命令库已打开，提到前台")
+		showSettingsWindow(a.settingsUI)
+		return
+	}
+	a.openSettingsSection("commands")
+}
+
+// settingsWindowVisible 抽成包级变量，测试可替换掉真实窗口的可见性判断。
+var settingsWindowVisible = func(su *settingsUI) bool {
+	return su != nil && su.win != nil && su.win.IsVisible()
+}
 
 // openCommandLibrary 打开「命令库」分区：面板空态的「打开命令库」「添加命令」走这里。
 func (a *app) openCommandLibrary() { a.openSettingsSection("commands") }
@@ -122,7 +138,7 @@ func (a *app) openLibrarySelected() {
 func (a *app) openSettingsSection(section string) {
 	log.Printf("打开命令库: %s", section)
 	// 命令库窗口没开着时按 mtime 重读 settings.json；开着时保持现有编辑不覆盖。
-	if a.settingsUI == nil || a.settingsUI.win == nil || !a.settingsUI.win.IsVisible() {
+	if !settingsWindowVisible(a.settingsUI) {
 		a.reloadSettingsIfChanged()
 	}
 	if a.settingsUI == nil {
@@ -141,7 +157,7 @@ func (a *app) openSettingsSection(section string) {
 	}
 	// 窗口重新打开时清空命令库搜索，不让上次的关键词留在里面；
 	// 磁盘上的配置可能刚重读过，未保存的比对基准跟着刷新。
-	if a.settingsUI.win == nil || !a.settingsUI.win.IsVisible() {
+	if !settingsWindowVisible(a.settingsUI) {
 		a.settingsUI.listQ.Set("")
 		a.settingsUI.markSaved()
 	}
@@ -154,7 +170,7 @@ func (a *app) openSettingsSection(section string) {
 // 抽成包级变量，测试可替换掉真实窗口，只在入口层面断言分区。
 var showSettingsWindow = func(su *settingsUI) {
 	// 窗口已开着时只切路由，build() 会重建卡片并丢掉未保存的编辑。
-	if su.win != nil && su.win.IsVisible() {
+	if settingsWindowVisible(su) {
 		su.refreshHistory()
 	} else {
 		su.build()

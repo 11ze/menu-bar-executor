@@ -393,7 +393,7 @@ func (a *app) view() {
 		if composing(a.field) {
 			return
 		}
-		a.openSettings()
+		a.openLibraryWindow()
 	})
 	// 旧版面板只有 ⌘1–⌘9、⌘E、⌘,、Esc 与 Tab；⌘R/⌘H 不注册（重载走托盘菜单）。
 	ui.Shortcut(ui.Cmd, ui.KeyE, func() {
@@ -1169,7 +1169,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		return func(*mygo.MenuItem, *mygo.Window) { fn() }
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: click(a.openSettings)},
+		{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: click(a.openLibraryWindow)},
 		{Label: "执行历史", Accelerator: "CmdOrCtrl+H", Click: click(a.openHistory)},
 		mygo.Separator(),
 		{Label: "检查更新", Click: click(checkForUpdates)},
