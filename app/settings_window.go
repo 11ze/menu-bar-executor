@@ -838,9 +838,10 @@ func fillCard(c *commandCard, cmd config.Command) {
 }
 
 // commandSnap 是「未保存」比对用的命令快照：只取界面能改的字段。
-// 分组和 workingDirectory 按落盘规则归一（去空白、空串等于没有）。
+// 分组只能从侧栏和拖拽改，改了就落盘，不进未保存比对。
+// workingDirectory 按落盘规则归一（去空白、空串等于没有）。
 type commandSnap struct {
-	name, command, group, dir                 string
+	name, command, dir                        string
 	notification, autoExecute, hidden, direct bool
 }
 
@@ -848,7 +849,6 @@ func snapOfCommand(c config.Command) commandSnap {
 	return commandSnap{
 		name:         c.Name,
 		command:      c.Command,
-		group:        strings.TrimSpace(deref(c.Group)),
 		dir:          strings.TrimSpace(deref(c.WorkingDirectory)),
 		notification: c.Notification,
 		autoExecute:  c.AutoExecute,
@@ -861,7 +861,6 @@ func snapOfCard(c *commandCard) commandSnap {
 	return commandSnap{
 		name:         c.name.Get(),
 		command:      c.command.Get(),
-		group:        strings.TrimSpace(c.group.Get()),
 		dir:          strings.TrimSpace(c.dir.Get()),
 		notification: c.notify.Get(),
 		autoExecute:  c.auto.Get(),

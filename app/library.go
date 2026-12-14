@@ -754,16 +754,8 @@ func (su *settingsUI) inspectorFor(c *commandCard) {
 				// 只给左右留白，看起来会贴住上边框；这里给上下各 8pt 内边距。
 				ui.TextArea(c.command).Style(style.Of(libInput, style.Padding(8, 8), style.Height(86), style.FontSize(13), style.Font("monospace"), style.Width(style.Fill)))
 				ui.Text("").Style(style.Of(style.Height(12)))
-				ui.Row().Style(style.Of(style.Direction(style.Horizontal), style.Gap(12))).Children(func() {
-					ui.Column().Style(style.Of(style.Width(170))).Children(func() {
-						field("分组")
-						ui.TextInput(c.group).Placeholder("选择或输入分组").Style(style.Of(libInput, style.Width(style.Fill)))
-					})
-					ui.Column().Style(style.Of(style.Grow(1))).Children(func() {
-						field("工作目录（可空）")
-						ui.TextInput(c.dir).Placeholder("~ 或绝对路径").Style(style.Of(libInput, style.Width(style.Fill)))
-					})
-				})
+				field("工作目录（可空）")
+				ui.TextInput(c.dir).Placeholder("~ 或绝对路径").Style(style.Of(libInput, style.Width(style.Fill)))
 				ui.Text("支持 ~，留空使用默认目录。").Style(style.Of(libHint, style.Padding(4, 0)))
 				ui.Text("").Style(style.Of(style.Height(8)))
 				su.optionRow(c.auto, "打开面板时自动执行", "每次打开都会运行")

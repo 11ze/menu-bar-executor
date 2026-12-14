@@ -488,24 +488,3 @@ func TestPrefsChangeSkipsOtherCardsUnsavedEdits(t *testing.T) {
 		t.Errorf("第二条仍应算未保存：dirty=%v count=%d", su.cardDirty(su.cards[1]), su.dirtyCount())
 	}
 }
-
-// 即时落盘只带结构改动：检查器里没保存的分组编辑，不能因为保存过别条后动一下分组就落盘。
-func TestImmediatePersistSkipsUnsavedGroupEdit(t *testing.T) {
-	a, su := savedLibraryUI(t, diskCmd(idA, "第一条"), diskCmd(idB, "第二条"))
-	su.cards[0].name.Set("第一条改")
-	su.cards[1].group.Set("运维")
-	su.refreshDirty()
-	if !su.saveCard(idA) {
-		t.Fatal("保存当前条失败")
-	}
-
-	su.setGroupVisible("运维", false)
-
-	saved := loadCommands(t, a)
-	if saved[1].Group != nil {
-		t.Fatalf("第二条的分组 = %v，想要未分组：没保存的分组编辑不该被即时落盘带进磁盘", *saved[1].Group)
-	}
-	if !su.cardDirty(su.cards[1]) || su.dirtyCount() != 1 {
-		t.Errorf("第二条仍应算未保存：dirty=%v count=%d", su.cardDirty(su.cards[1]), su.dirtyCount())
-	}
-}

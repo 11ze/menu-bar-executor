@@ -157,3 +157,46 @@ func TestLibrarySidebarGroupHasVisibleEditMenuButton(t *testing.T) {
 		t.Errorf("点击 ⋯ 编辑按钮不该顺带切走当前路由: got=%q want=all", got)
 	}
 }
+
+// 命令编辑页不再有分组字段（分组从侧栏、拖拽和「新增命令」归组管）；
+// 工作目录独占一行，宽度跟命令名称、命令内容一样满宽。
+func TestInspectorDropsGroupFieldAndDirSpansFullWidth(t *testing.T) {
+	_, su := savedLibraryUI(t, diskCmd(idA, ""))
+	c := su.cards[0]
+	tt := ui.NewTester(func() { su.inspectorFor(c) }, 512, 620)
+	defer tt.Close()
+	tt.Frame()
+
+	if hasText(tt, "分组") {
+		t.Errorf("命令编辑页仍渲染「分组」标签, texts=%v", tt.Texts())
+	}
+	for _, n := range tt.AccessAll() {
+		if n.Name == "选择或输入分组" || n.Placeholder == "选择或输入分组" {
+			t.Errorf("命令编辑页仍有分组输入框: %+v", n)
+		}
+	}
+
+	named := func(n ui.AccessInfo, label string) bool {
+		return n.Name == label || n.Placeholder == label
+	}
+	widths := map[string]float32{}
+	for _, n := range tt.AccessAll() {
+		switch {
+		case named(n, "例如：启动 Docker 服务"):
+			widths["命令名称"] = n.Bounds.W
+		case named(n, "~ 或绝对路径"):
+			widths["工作目录"] = n.Bounds.W
+		case n.Multiline && n.Value == c.command.Peek():
+			widths["命令内容"] = n.Bounds.W
+		}
+	}
+	for _, field := range []string{"命令名称", "命令内容", "工作目录"} {
+		if widths[field] <= 0 {
+			t.Fatalf("%s 输入框没找到, widths=%v", field, widths)
+		}
+	}
+	if widths["工作目录"] != widths["命令名称"] || widths["工作目录"] != widths["命令内容"] {
+		t.Errorf("工作目录宽度 %v，应跟命令名称 %v、命令内容 %v 一样",
+			widths["工作目录"], widths["命令名称"], widths["命令内容"])
+	}
+}
