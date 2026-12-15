@@ -2,7 +2,7 @@
 # 把 mygo 升到指定版本，并改齐所有固定版本号的位置。
 #
 #   ./scripts/bump-mygo.sh                # 自动找最新的 v1.0.0-beta.N
-#   ./scripts/bump-mygo.sh 1.0.0-beta.11  # 指定版本
+#   ./scripts/bump-mygo.sh 1.0.0-beta.13  # 指定版本
 #
 # 只改文件，不提交、不推送；改完由调用方跑 ./scripts/check.sh 判定。
 # 定时任务在 .github/workflows/bump-mygo.yml，本地手动升级也用这个脚本。

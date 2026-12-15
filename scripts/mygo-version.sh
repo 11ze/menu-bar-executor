@@ -3,7 +3,7 @@
 #
 # 三个地方都要装同一版 mygo CLI：本地/CI 的 check.sh（跑 mygo vet）、
 # release.yml、bump-mygo.yml。版本解析只留这一处，别处再抄一遍就会抄出
-# 「1.0.0-beta.11」这种少个 v、go install 直接拒收的版本。
+# 「1.0.0-beta.13」这种少个 v、go install 直接拒收的版本。
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/help.sh"
