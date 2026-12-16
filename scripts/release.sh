@@ -65,7 +65,8 @@ json_version() {
 }
 
 # 补 CHANGELOG.md 里当前版本的段，按上个 tag 以来的提交写：这段就是用户
-# 在更新窗口里看到的内容。
+# 在更新窗口里看到的内容，只收面向用户的类型（feat、fix、perf、refactor 等）。
+# chore、docs、test、ci、build、style 是内部改动，写进去用户看不懂。
 changelog_section() {
 	local file=CHANGELOG.md line tmp entries base range
 	if grep -Eq "^## ${version//./\\.}([ (（]|$)" "$file"; then
@@ -76,8 +77,8 @@ changelog_section() {
 	base=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)
 	if [ -n "$base" ]; then range="$base..HEAD"; else range="HEAD"; fi
 	entries=$(git log --no-merges --reverse --pretty=format:'- %s' "$range" |
-		grep -Ev '^- chore: 发布 v' || true)
-	[ -n "$entries" ] || die "自 ${base:-首个提交} 起没有可写进更新说明的提交。"
+		grep -Ev '^- (chore|docs|test|ci|build|style)(\([^)]*\))?!?:' || true)
+	[ -n "$entries" ] || die "自 ${base:-首个提交} 起没有面向用户的提交。先手写 CHANGELOG.md 的 $version 段再发版。"
 	line=$(grep -n '^## ' "$file" | head -1 | cut -d: -f1)
 	[ -n "$line" ] || line=$(($(wc -l <"$file") + 1))
 	tmp=$(mktemp)
@@ -217,7 +218,7 @@ echo "    发版：$cur_json → $version"
 if [ "$dry_run" = 1 ]; then
 	step "dry-run：只打印计划，不动文件"
 	echo "    改 app/mygo.json 的版本号为 $version"
-	echo "    按上个 tag 以来的提交补 CHANGELOG.md 的 $version 段"
+	echo "    按上个 tag 以来面向用户的提交补 CHANGELOG.md 的 $version 段（没有就自己写）"
 	echo "    ./scripts/check.sh"
 	if [ "$demo" = 1 ]; then echo "    ./scripts/render-demo.sh --gif"; fi
 	echo "    git add app/mygo.json CHANGELOG.md [assets/demo.gif]"

@@ -555,6 +555,16 @@ func TestCheckScriptIsolatesConfig(t *testing.T) {
 	}
 }
 
+// TestReleaseNotesSkipInternalTypes 盯住 release.sh 自动补更新说明时的过滤：
+// 更新窗口给用户看，chore、docs、test、ci、build、style 这些内部提交不该出现在里面。
+func TestReleaseNotesSkipInternalTypes(t *testing.T) {
+	release := readRepo(t, filepath.Join("scripts", "release.sh"))
+	want := `grep -Ev '^- (chore|docs|test|ci|build|style)(\([^)]*\))?!?:'`
+	if !strings.Contains(release, want) {
+		t.Errorf("release.sh 的更新说明没有过滤内部提交类型，缺 %s", want)
+	}
+}
+
 // TestDemoGifIsBuildProduct 盯住演示动图这条链：动图由 render-demo.sh 从真实视图
 // 渲染，README 引用它，发版时 release.sh 重渲并 git add，而字节比对的 check-demo.sh
 // 只在本地跑。任何一环脱节，README 就会长期显示旧界面。
