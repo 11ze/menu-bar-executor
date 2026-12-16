@@ -303,12 +303,9 @@ func selectedKey(m palette.Model) string {
 	return itemKey(m.Items[m.SelectedIndex])
 }
 
-// fitPanelHeight 按内容自适应高度：固定 56（头部 54 + 边框 2）+ 列表上下内边距 16
+// panelHeightFor 按内容算面板高度：固定 56（头部 54 + 边框 2）+ 列表上下内边距 16
 // + 行高（首组头 24、后续组头 36、命令行 38 + 2pt 间距），列表上限 420，面板下限 250。
-func (a *app) fitPanelHeight(items []palette.Item) {
-	if a.panel == nil || !a.panelAutoHeight {
-		return
-	}
+func panelHeightFor(items []palette.Item) int {
 	const (
 		fixed = 56
 		rowH  = 40
@@ -334,6 +331,15 @@ func (a *app) fitPanelHeight(items []palette.Item) {
 	if h < minHeight {
 		h = minHeight
 	}
+	return h
+}
+
+// fitPanelHeight 把算好的高度落到面板窗口上。
+func (a *app) fitPanelHeight(items []palette.Item) {
+	if a.panel == nil || !a.panelAutoHeight {
+		return
+	}
+	h := panelHeightFor(items)
 	// 不能在 UI 线程调用 Size()（内部同步调度会自锁）：高度自己记，
 	// 宽度读窗口当前值，避免把用户拉伸过的宽度重置回默认。
 	if a.panelHeight != h {

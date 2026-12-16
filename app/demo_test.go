@@ -32,13 +32,22 @@ const (
 	demoFPS = 30
 	// demoScale 是每个 DIP 的像素数，与 Retina 上真实面板一致。
 	demoScale = 2
-	// 视频画布是固定的：render 的尺寸按合成定，不能逐帧变，因此这里用
-	// 面板在「全量列表」时的高度。算法同 fitPanelHeight：
-	// 56 固定 + 16 列表内边距 + 24 首组头 + 36 次组头 + 40 行 ×5。
-	demoWidthDIP  = panelWidth
-	demoHeightDIP = 332
-	// demoCaptionH 是画布底部字幕栏的高度（DIP），含 1 DIP 分隔线。
-	demoCaptionH = 46
+	// 画布在面板四周留背景和阴影的余量，底部留给字幕。
+	// 面板自己会被画一张圆角浮层卡片，贴边就没有阴影可落。
+	demoPadX     = 28
+	demoPadTop   = 28
+	demoCaptionH = 56
+	// demoPanelH 是面板首启动的默认高度，等于全量命令列表下 panelHeightFor 的结果。
+	// 高度不随命令行数变：拖过尺寸的产品行为就是定高，画面照实拍。
+	demoPanelH    = 332
+	demoWidthDIP  = panelWidth + demoPadX*2
+	demoHeightDIP = demoPadTop + demoPanelH + demoCaptionH
+	// 面板卡片圆角与 page 样式的 Radius(16) 一致，投影才跟着圆角走。
+	demoPanelRadius = 16
+	// demoCaptionFade 是新字幕淡入的帧数。
+	demoCaptionFade = 2
+	// demoCaptionFadeOut 是收尾字幕淡出的帧数，循环回首帧时字幕不硬跳。
+	demoCaptionFadeOut = 10
 )
 
 // 剧本里用到的命令 ID，行内自执行状态按它挂到对应行上。
@@ -114,40 +123,43 @@ func demoScript() []demoFrame {
 	}
 
 	// 1. 空面板：命令按分组排好。
-	say("快捷键打开面板，命令按分组排列", 45)
-	// 2. 标了自动执行的命令自己开始跑。
-	caption = "设为自动执行的命令，面板一打开就执行"
+	say("快捷键呼出命令面板", 40)
+	// 2. 标了自动执行的命令自己开始执行。
+	caption = "自动执行的命令，打开就执行"
 	auto = map[string]autoState{demoAutoCommandID: {Loading: true}}
-	hold(45)
-	// 3. 结果落在行内，可点开复制全文。
-	caption = "结果留在行内，点一下复制全文"
+	hold(50)
+	// 3. 结果落在行内。
+	caption = "结果直接留在行内"
 	auto = map[string]autoState{demoAutoCommandID: {Text: "已清理 1.2 GB", Full: "已清理 1.2 GB"}}
-	hold(60)
+	hold(40)
 	// 4. 按名称筛：中文名里的英文片段也命中，命中区间高亮。
-	say("输入名称即筛选，中文名里的英文片段也匹配", 12)
-	text("xcode", 6)
-	hold(45)
-	// 5. 拼音首字母跨分组命中。
-	backspace(4)
-	say("拼音首字母也能搜，输入 qx 筛出两条", 15)
-	text("qx", 7)
-	hold(45)
-	// 6. 键盘导航。
-	say("上下方向键选行，回车执行，⌘1 到 ⌘9 直达前九条", 12)
+	say("中文名里的英文也能搜", 10)
+	text("xcode", 5)
+	hold(34)
+	// 5. 拼音首字母命中。
+	backspace(3)
+	say("敲 qx 就能搜到", 12)
+	text("qx", 6)
+	hold(34)
+	// 6. 上下方向键在 qx 留下的两条里换选中行。
+	say("方向键选行", 14)
 	row = 1
-	hold(45)
+	hold(18)
 	row = 0
-	hold(15)
+	hold(12)
 	// 7. 清空回到全部命令。
-	backspace(4)
-	say("清空搜索回到全部命令", 30)
-	// 8. 没有匹配时的空态。
-	say("没有匹配时显示空态和清空入口", 12)
-	text("zzz", 6)
-	hold(45)
-	backspace(4)
-	// 9. 待命。
-	say("回车执行，Esc 收起面板", 60)
+	backspace(3)
+	say("清空搜索回到全部命令", 42)
+	// 8. 敲到没结果才说空态：z 还有 3 条命中，zz 起才是空列表。
+	text("z", 5)
+	caption = "没有匹配时的空态"
+	text("zz", 5)
+	hold(30)
+	backspace(3)
+	// 9. 待命：清掉行内结果并淡出字幕，循环回首帧时画面一致。
+	auto = map[string]autoState{}
+	say("常用命令都在一个面板里", 50)
+	hold(demoCaptionFadeOut)
 	return out
 }
 
@@ -186,45 +198,95 @@ func demoRowIndex(m palette.Model, row int) int {
 	return -1
 }
 
-// demoComposition 组装合成：真实面板视图 + 按帧号推进的剧本 + 底部字幕。
-// 面板高度固定成 demoHeightDIP，多出来的画布高度给字幕栏，面板本身不被压扁。
+// demoCaptionAlpha 是每帧字幕的不透明度：换字幕的头几帧淡入，视线不用追着文字跳；
+// 最后几帧淡出，gif 循环回首帧时字幕不会从满不透明硬切。
+func demoCaptionAlpha(script []demoFrame) []float32 {
+	alpha := make([]float32, len(script))
+	start := 0
+	for i, f := range script {
+		if i > 0 && f.caption != script[i-1].caption {
+			start = i
+		}
+		alpha[i] = min(float32(i-start+1)/demoCaptionFade, 1)
+	}
+	for i := range demoCaptionFadeOut {
+		idx := len(alpha) - 1 - i
+		alpha[idx] = min(alpha[idx], float32(i)/demoCaptionFadeOut)
+	}
+	return alpha
+}
+
+// demoComposition 组装合成：渐变背景上的固定高度面板卡片 + 底部字幕。
 func demoComposition(a *app, script []demoFrame) render.Composition {
-	caption := ui.NewSignal("")
+	alphas := demoCaptionAlpha(script)
+	alpha := ui.NewSignal(alphas[0])
+	caption := ui.NewSignal(script[0].caption)
 	return render.Composition{
 		Width:  demoWidthDIP * demoScale,
-		Height: (demoHeightDIP + demoCaptionH) * demoScale,
+		Height: demoHeightDIP * demoScale,
 		Scale:  demoScale,
 		FPS:    demoFPS,
 		Frames: len(script),
-		// 背景用面板底色：圆角外侧与面板同色，深浅色下都不留白边或黑角。
-		Background: colPanelSurface,
+		// 背景与渐变底色同色：圆角外侧不露白边。
+		Background: demoBackdropEnd,
 		View: func(f render.Frame) {
 			ui.WatchFunc(func() int { return f.Index() }, func(cur, _ int) {
 				if cur >= 0 && cur < len(script) {
 					applyDemoFrame(a, script[cur])
+					alpha.Set(alphas[cur])
 					caption.Set(script[cur].caption)
 				}
 			}, func(x, y int) bool { return x == y })
-			ui.Column().Style(demoFill).Children(func() {
-				ui.Column().Style(demoPanelBox).Children(func() {
-					a.view()
+			ui.Column().Style(demoRoot).Children(func() {
+				ui.Column().Style(demoSlot).Children(func() {
+					ui.Column().Style(demoPanel).Children(func() {
+						a.view()
+					})
 				})
-				ui.Row().Style(demoCaptionRule)
 				ui.Row().Style(demoCaptionBar).Children(func() {
-					ui.Text(func() string { return caption.Get() }).Style(demoCaptionText)
+					ui.Text(func() string { return caption.Get() }).Style(s.Of(demoCaptionText, s.Opacity(func() float32 { return alpha.Get() })))
 				})
 			})
 		},
 	}
 }
 
+// 演示画布的背景：一段柔和的蓝灰渐变，让白卡片浮起来。
 var (
-	demoFill        = s.Of(s.Width(s.Fill))
-	demoPanelBox    = s.Of(s.Width(s.Fill), s.Height(demoHeightDIP))
-	demoCaptionRule = s.Of(s.Width(s.Fill), s.Height(1), s.Background(colLine))
-	demoCaptionBar  = s.Of(s.Width(s.Fill), s.Height(demoCaptionH-1), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Background(colPanelSurface))
-	demoCaptionText = s.Of(s.FontSize(13), s.SingleLine(true), s.TextColor(colText))
+	demoBackdropEnd = s.RGB(0xd6, 0xdf, 0xef)
+	demoBackdrop    = ui.LinearGradient{From: s.RGB(0xeb, 0xf0, 0xf9), To: demoBackdropEnd, Angle: 180}
+	demoRoot        = s.Of(
+		s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical),
+		s.Padding(demoPadTop, demoPadX, 0, demoPadX),
+		s.Background(demoBackdropEnd), ui.GradientFill(demoBackdrop),
+	)
+	demoSlot  = s.Of(s.Width(s.Fill), s.Height(demoPanelH))
+	demoPanel = s.Of(
+		s.Width(s.Fill), s.Height(demoPanelH), s.Radius(demoPanelRadius),
+		// 两层投影：大而散的一层托起卡片，贴边的一层交代边界。
+		s.Shadow(
+			s.BoxShadow{Y: 16, Blur: 32, Spread: -6, Color: s.RGBA(0x0f, 0x1b, 0x33, 0.22)},
+			s.BoxShadow{Y: 2, Blur: 5, Color: s.RGBA(0x0f, 0x1b, 0x33, 0.10)},
+		),
+	)
+	demoCaptionBar = s.Of(
+		s.Width(s.Fill), s.Height(demoCaptionH), s.Direction(s.Horizontal),
+		s.Align(s.Center), s.Justify(s.Center),
+	)
+	// 19 DIP、600 字重配 #2c3547：渐变底色上对比度约 9.3:1，缩到 README 宽度仍清楚。
+	demoCaptionText = s.Of(
+		s.FontSize(19), s.FontWeight(600),
+		s.SingleLine(true), s.TextColor(s.RGB(0x2c, 0x35, 0x47)),
+	)
 )
+
+// TestDemoPanelHeightMatchesProduct 钉住演示面板与产品等高：demoPanelH 要在 init 期可用，
+// 不能现场调 panelHeightFor，产品改了默认高度时这条先红。
+func TestDemoPanelHeightMatchesProduct(t *testing.T) {
+	if got := panelHeightFor(demoApp().model.Peek().Items); got != demoPanelH {
+		t.Fatalf("panelHeightFor = %d，demoPanelH = %d", got, demoPanelH)
+	}
+}
 
 // TestRenderDemo 渲染演示视频。只有 MBE_DEMO=1 时运行，用 scripts/render-demo.sh 调用。
 func TestRenderDemo(t *testing.T) {

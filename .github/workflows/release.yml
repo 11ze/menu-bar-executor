@@ -68,7 +68,7 @@ jobs:
       - name: Check
         env:
           MBE_CONFIG_DIR: ${{ runner.temp }}/mbe-ci
-        # 与本地同一条命令：格式、go vet、mygo vet、测试都在脚本里，CI 不再自己拼。
+        # 与本地同一条入口，校验内容见 scripts/check.sh 头注释。
         # mygo 由上面的 Install mygo 装进 PATH。
         run: ./scripts/check.sh
 

@@ -246,7 +246,7 @@ changelog_section
 
 # ---- 校验与演示 ----
 
-step "跑校验（gofmt / vet / test）"
+step "跑校验（scripts/check.sh）"
 ./scripts/check.sh
 
 if [ "$demo" = 1 ]; then

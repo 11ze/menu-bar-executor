@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本地与 CI 共用的唯一校验入口：格式、go vet、mygo vet（原生 UI 检查）、测试。
+# 本地与 CI 共用的唯一校验入口：格式、mygo vet（go vet + 原生 UI 检查）、测试。
 #
 # 文档只说「跑 ./scripts/check.sh」，不复述这几步。CI 也调这个脚本，
 # 两边不会漂移。
@@ -23,9 +23,7 @@ if [ -n "$unformatted" ]; then
 	exit 1
 fi
 
-go vet ./...
-
-# mygo 自己在 go vet 之外还查原生 UI 的写法（uivet），所以要有 CLI。
+# mygo vet 会跑 go vet 并加查原生 UI 的写法（uivet），所以要有 CLI。
 # 版本必须跟 app/go.mod 一致：CI 从 go.mod 推导着装，本地用 go install 装。
 mygo_bin=$(command -v mygo || true)
 if [ -z "$mygo_bin" ]; then
