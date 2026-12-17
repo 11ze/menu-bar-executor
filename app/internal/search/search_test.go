@@ -135,6 +135,44 @@ func TestUnicodeTextOutsideASCIIAndCJK(t *testing.T) {
 	}
 }
 
+func TestPinyinTableInvariants(t *testing.T) {
+	if len(pinyinTable) == 0 {
+		t.Fatal("pinyinTable is empty")
+	}
+	for r, py := range pinyinTable {
+		if !isCJK(r) {
+			t.Errorf("pinyinTable key U+%04X (%q) outside isCJK ranges", r, r)
+		}
+		if py == "" {
+			t.Errorf("pinyinTable key U+%04X has empty pinyin", r)
+		}
+		for i := 0; i < len(py); i++ {
+			b := py[i]
+			if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')) {
+				t.Errorf("pinyinTable[%q] = %q contains non-[a-z0-9] byte %q", r, py, b)
+				break
+			}
+		}
+	}
+	if got := pinyinTable['重']; got != "zhong" {
+		t.Errorf("pinyinTable['重'] = %q, want zhong", got)
+	}
+}
+
+func TestRangesUseRuneIntervals(t *testing.T) {
+	// Rune-based indexing: combining mark is its own rune, so callers slice []rune(text).
+	text := "Cafe\u0301 菜单"
+	got := Prepare("菜单").Ranges(text)
+	want := [][2]int{{6, 8}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Ranges(%q, %q) = %v, want %v", text, "菜单", got, want)
+	}
+	r := []rune(text)
+	if s := string(r[got[0][0]:got[0][1]]); s != "菜单" {
+		t.Fatalf("sliced rune range = %q, want 菜单", s)
+	}
+}
+
 // matches(text) must agree with Ranges(text) != empty, matching the Swift
 // property test: the bitset prefilter and the scored DP must not diverge.
 func TestMatchesEquivalentToRanges(t *testing.T) {

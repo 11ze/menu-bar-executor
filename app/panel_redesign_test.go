@@ -260,3 +260,30 @@ func TestPanelGroupHeaderFocusAndCrossGroupArrowNavigation(t *testing.T) {
 		t.Fatalf("列表获焦按 ↑ 跨组失败：selected=%+v sel=%q", selCmd, a.sel.Peek())
 	}
 }
+
+// ⌘1–⌘9 角标只在按住 ⌘ 时动态出现（通过 ui.Show 读取 Modifiers），松开后收起，且第 10 项起不显示。
+func TestPanelCmdBadgesShowOnlyWhileHoldingCmd(t *testing.T) {
+	a := panelScrollApp(t, 12)
+	tt := ui.NewTester(a.view, panelWidth, panelHeight)
+	defer tt.Close()
+	tt.Frame()
+
+	if hasText(tt, "⌘1") {
+		t.Fatalf("未按 ⌘ 时不应显示 ⌘1 角标, texts=%v", tt.Texts())
+	}
+
+	tt.HoldModifiers(ui.Cmd)
+	tt.Frame()
+	if !hasText(tt, "⌘1") || !hasText(tt, "⌘2") {
+		t.Fatalf("按住 ⌘ 时应动态显示 ⌘1/⌘2 角标, texts=%v", tt.Texts())
+	}
+	if hasText(tt, "⌘10") {
+		t.Fatalf("第 10 项不应显示 ⌘10 角标, texts=%v", tt.Texts())
+	}
+
+	tt.HoldModifiers(0)
+	tt.Frame()
+	if hasText(tt, "⌘1") {
+		t.Fatalf("松开 ⌘ 后应隐藏 ⌘1 角标, texts=%v", tt.Texts())
+	}
+}

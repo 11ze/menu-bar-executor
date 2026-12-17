@@ -7,7 +7,8 @@
 #
 # 产物：<dist>/<slug>-<version>-<arch>.dmg 给人下载；
 # <slug>-<version>-darwin-<arch>.tar.gz 与 update-darwin-<arch>.json 给自更新用，
-# 由 mygo 签名生成，没私钥就不出，所以先取密钥再构建。
+# 由 mygo 签名生成，没私钥就不出，所以先取密钥再构建；
+# 公钥在 app/mygo.json 的 updates.publicKey，与私钥 MYGO_UPDATER_PRIVATE_KEY 成对更换。
 # 发版走 CI：推 v* tag 由 .github/workflows/release.yml 跑本脚本并挂资产。
 # 本机跑只写 dist/，不上传；需要手动上传时用输出末尾打印的 gh 命令。
 set -euo pipefail

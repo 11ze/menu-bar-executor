@@ -62,7 +62,7 @@ cd menu-bar-executor
 ./scripts/build-and-run.sh --panel  # 启动后直接打开命令面板
 ```
 
-这条命令只做本地试跑，不往 `/Applications` 或 `~/Applications` 装任何东西；日常使用请装 dmg 里的版本。同一个 bundle id 只能有一个实例，脚本会先结束正在运行的 MenuBarExecutor（包括 `/Applications` 里的日常版本），未保存的编辑会丢失，试跑完回日常版要自己重新打开它。本机出发布包与自更新文件，用 `./scripts/package.sh`，要签名私钥，细节见 `AGENTS.md`。
+这条命令只做本地试跑，不往 `/Applications` 或 `~/Applications` 装任何东西；日常使用请装 dmg 里的版本。同一个 bundle id 只能有一个实例，脚本会先结束正在运行的 MenuBarExecutor（包括 `/Applications` 里的日常版本），未保存的编辑会丢失，试跑完回日常版要自己重新打开它。本机出发布包与自更新文件，用 `./scripts/package.sh`，要签名私钥，细节跑 `./scripts/package.sh --help`。
 
 改动后跑 `./scripts/check.sh`，CI 跑同一条。
 

@@ -8,6 +8,9 @@ package main
 import (
 	"encoding/binary"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -607,42 +610,140 @@ func TestDemoGifIsBuildProduct(t *testing.T) {
 	}
 }
 
-// switchBaseAllowlist 登记「无外观底座」的使用：确实要换外观才用 ui.SwitchBase，
-// 并且要写清为什么不给框架做（AGENTS.md 那条「有原生用原生」的机械版）。
-// 键是相对 app/ 的文件路径。
-var switchBaseAllowlist = map[string]string{}
+type uiBaseAllowance struct {
+	file   string
+	base   string
+	reason string
+}
 
-// TestNoHandDrawnFrameworkControls 保证没人给自己的开关：框架有 ui.Switch(on, label)。
-// 自绘控件是界面一致性最容易烂的地方，与其在文档里叮嘱，不如直接拦。
+// uiBaseAllowlist 登记所有「无外观底座（ui.*Base）」的使用：框架有成品控件时直接用，
+// 确实需要换外观才走底座，并写清理由。
+var uiBaseAllowlist = []uiBaseAllowance{
+	{
+		file:   "library.go",
+		base:   "ui.ButtonBase",
+		reason: "图标按钮与固定高度按钮需要自控尺寸/内边距，原生 Button 不支持纯图标与自定义高度",
+	},
+	{
+		file:   "main.go",
+		base:   "ui.ButtonBase",
+		reason: "自动执行结果胶囊需要 KeepFocus 与自定义态色，原生 Button 外观不适用",
+	},
+}
+
+// TestNoHandDrawnFrameworkControls 拦住未经登记的 ui.*Base 自绘控件。
+// 框架已提供 Switch/Dialog/Popover/Menu/Checkbox/Tabs/SearchField 等成品控件；
+// 新增任何底座调用必须在此登记理由，删除调用后也要同步清掉登记。
 func TestNoHandDrawnFrameworkControls(t *testing.T) {
+	re := regexp.MustCompile(`\bui\.([A-Z][A-Za-z0-9]*Base)\b`)
+	allow := make(map[string]uiBaseAllowance, len(uiBaseAllowlist))
+	for _, a := range uiBaseAllowlist {
+		key := a.file + "|" + a.base
+		if strings.TrimSpace(a.reason) == "" {
+			t.Errorf("uiBaseAllowlist 里 %s (%s) 没写理由", a.file, a.base)
+		}
+		allow[key] = a
+	}
+
 	used := map[string]bool{}
 	for _, path := range goSources(t) {
-		if !strings.Contains(readApp(t, path), "ui.SwitchBase") {
-			continue
-		}
 		slash := filepath.ToSlash(path)
-		used[slash] = true
-		reason, ok := switchBaseAllowlist[slash]
-		if !ok {
-			t.Errorf("%s 用了 ui.SwitchBase；框架有 ui.Switch(on, label)，先确认是不是真要换外观，要就登记到 switchBaseAllowlist 并写理由", slash)
-			continue
-		}
-		if strings.TrimSpace(reason) == "" {
-			t.Errorf("switchBaseAllowlist 里 %s 没写理由", slash)
+		src := stripCommentLines(readApp(t, path))
+		for _, m := range re.FindAllStringSubmatch(src, -1) {
+			base := "ui." + m[1]
+			key := slash + "|" + base
+			used[key] = true
+			if _, ok := allow[key]; !ok {
+				t.Errorf("%s 用了 %s；优先用框架成品控件，确需自绘请在 uiBaseAllowlist 登记理由", slash, base)
+			}
 		}
 	}
-	for file := range switchBaseAllowlist {
-		if !used[file] {
-			t.Errorf("switchBaseAllowlist 里的 %s 已经不用 ui.SwitchBase 了，删掉这条登记", file)
+	for key, a := range allow {
+		if !used[key] {
+			t.Errorf("uiBaseAllowlist 里的 %s (%s) 已不再使用，删掉这条登记", a.file, a.base)
 		}
 	}
 }
 
-// TestAgentsDocStaysTiny 给 AGENTS.md 定个上限。
-// 能被测试或脚本 --help 表达的规则不该留在文档里：这一版把校验入口、workflow 门禁、
-// 演示动图、发版资产、更新说明、原生控件都换成了检查，剩下的应该只有判断。
+// TestTestHooksUseCleanup 保证测试改写包级桩变量时必定用 t.Cleanup 还原。
+// 手动在测试末尾还原一旦中途 Fatal 就会跳过，污染后续用例。
+func TestTestHooksUseCleanup(t *testing.T) {
+	hooks := map[string]bool{
+		"settingsWindowVisible":    true,
+		"showSettingsWindow":       true,
+		"copyToClipboard":          true,
+		"runCommand":               true,
+		"registerGlobalShortcut":   true,
+		"unregisterGlobalShortcut": true,
+		"setOpenAtLogin":           true,
+		"openAtLogin":              true,
+		"inputSourceCurrent":       true,
+		"inputSourceSelect":        true,
+		"panelVisible":             true,
+	}
+	files, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatalf("列测试文件失败：%v", err)
+	}
+	fset := token.NewFileSet()
+	checked := 0
+	for _, file := range files {
+		parsed, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatalf("解析 %s 失败：%v", file, err)
+		}
+		for _, decl := range parsed.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			assigned := map[string]token.Pos{}
+			restored := map[string]bool{}
+			var inspectBlock func(node ast.Node, inCleanup bool)
+			inspectBlock = func(node ast.Node, inCleanup bool) {
+				ast.Inspect(node, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok {
+						if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Cleanup" {
+							for _, arg := range call.Args {
+								inspectBlock(arg, true)
+							}
+							return false
+						}
+					}
+					if assign, ok := n.(*ast.AssignStmt); ok && assign.Tok == token.ASSIGN {
+						for _, lhs := range assign.Lhs {
+							id, ok := lhs.(*ast.Ident)
+							if !ok || !hooks[id.Name] {
+								continue
+							}
+							if inCleanup {
+								restored[id.Name] = true
+							} else if _, seen := assigned[id.Name]; !seen {
+								assigned[id.Name] = id.Pos()
+							}
+						}
+					}
+					return true
+				})
+			}
+			inspectBlock(fn.Body, false)
+			for name, pos := range assigned {
+				checked++
+				if !restored[name] {
+					line := fset.Position(pos).Line
+					t.Errorf("%s:%d (%s) 改写了包级钩子 %s 但未在 t.Cleanup 中还原", file, line, fn.Name.Name, name)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("未扫到任何包级钩子改写，扫描规则大概失效了")
+	}
+}
+
+// TestAgentsDocStaysTiny 给 AGENTS.md 定个硬上限：只留入口指针，规则放进测试与脚本 --help。
 func TestAgentsDocStaysTiny(t *testing.T) {
-	const limit = 1200
+	const limit = 200
 	raw := readRepo(t, "AGENTS.md")
 	if len(raw) > limit {
 		t.Errorf("AGENTS.md 有 %d 字节，上限 %d：能自动化检查的别写进来，脚本用法写进脚本头注释", len(raw), limit)
