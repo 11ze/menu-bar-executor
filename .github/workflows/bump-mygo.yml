@@ -11,8 +11,8 @@ name: Bump mygo
 # 否则 GITHUB_TOKEN 建不了 PR（`pull-requests: write` 管不着这个开关）。
 #
 # 门禁只有 ./scripts/check.sh（与 ci.yml 同一个入口）。它证明的是编译与现有测试：
-# 界面与交互的变化不会被它拦住——演示动图的字节比对刻意不进 CI（ffmpeg 版本一变
-# 就假红，见 scripts/check-demo.sh 的说明），所以自动合并意味着接受这一块风险。
+# 界面与交互的变化不会被它拦住——演示动图不进 CI 比对（ffmpeg 版本一变就假红），
+# 所以自动合并意味着接受这一块风险。
 # check.sh 红了就让 job 失败、不动 main：定时任务的失败会邮件通知 owner。
 #
 # 手动重跑用 workflow_dispatch。本地只想改版本号时直接跑 ./scripts/bump-mygo.sh。

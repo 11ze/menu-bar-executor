@@ -569,8 +569,8 @@ func TestReleaseNotesSkipInternalTypes(t *testing.T) {
 }
 
 // TestDemoGifIsBuildProduct 盯住演示动图这条链：动图由 render-demo.sh 从真实视图
-// 渲染，README 引用它，发版时 release.sh 重渲并 git add，而字节比对的 check-demo.sh
-// 只在本地跑。任何一环脱节，README 就会长期显示旧界面。
+// 渲染，README 引用它，发版时 release.sh 重渲并 git add。任何一环脱节，README
+// 就会长期显示旧界面。
 func TestDemoGifIsBuildProduct(t *testing.T) {
 	gif := filepath.Join(repoRoot, "assets", "demo.gif")
 	raw, err := os.ReadFile(gif)
@@ -593,19 +593,6 @@ func TestDemoGifIsBuildProduct(t *testing.T) {
 	for _, want := range []string{"render-demo.sh --gif", "git add assets/demo.gif"} {
 		if !strings.Contains(release, want) {
 			t.Errorf("release.sh 里没有 %q：发版不会把动图重渲并提交", want)
-		}
-	}
-	// 字节比对不进 CI：不同 ffmpeg 版本渲出来必然不同，进了只会假红。
-	// 注释里提到它不算调用，所以先剥掉行注释再看。
-	for _, path := range workflowFiles(t) {
-		for _, line := range strings.Split(readRepo(t, path), "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "#") {
-				continue
-			}
-			if strings.Contains(line, "check-demo.sh") {
-				t.Errorf("%s 调了 check-demo.sh；ffmpeg 一升级就会假红，它只在本地跑", path)
-				break
-			}
 		}
 	}
 }
@@ -744,4 +731,237 @@ func TestAgentsDocStaysTiny(t *testing.T) {
 	if len(raw) > limit {
 		t.Errorf("AGENTS.md 有 %d 字节，上限 %d：能自动化检查的别写进来，脚本用法写进脚本头注释", len(raw), limit)
 	}
+}
+
+func setupReleaseTestRepo(t *testing.T, ahead bool) string {
+	t.Helper()
+	base := t.TempDir()
+	origin := filepath.Join(base, "origin.git")
+	repo := filepath.Join(base, "repo")
+	binDir := filepath.Join(base, "bin")
+
+	run := func(dir string, name string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		if dir != "" {
+			cmd.Dir = dir
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s %v 失败：%v\n%s", name, args, err, out)
+		}
+	}
+	writeAt := func(root, rel, content string, perm os.FileMode) {
+		t.Helper()
+		dst := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(rel, content string, perm os.FileMode) {
+		t.Helper()
+		writeAt(repo, rel, content, perm)
+	}
+	copyScript := func(rel string) {
+		t.Helper()
+		write(rel, readRepo(t, rel), 0o755)
+	}
+
+	writeAt(binDir, "ffmpeg", "#!/usr/bin/env bash\nexit 0\n", 0o755)
+	writeAt(binDir, "ffprobe", "#!/usr/bin/env bash\nexit 0\n", 0o755)
+
+	run("", "git", "init", "--bare", "-b", "main", origin)
+	run("", "git", "init", "-b", "main", repo)
+	run(repo, "git", "config", "user.name", "Test User")
+	run(repo, "git", "config", "user.email", "test@example.com")
+	run(repo, "git", "remote", "add", "origin", origin)
+
+	copyScript(filepath.Join("scripts", "release.sh"))
+	copyScript(filepath.Join("scripts", "lib", "help.sh"))
+	copyScript(filepath.Join("scripts", "check-version.sh"))
+	write(filepath.Join("scripts", "check.sh"), "#!/usr/bin/env bash\nexit 0\n", 0o755)
+	write(filepath.Join("scripts", "render-demo.sh"), "#!/usr/bin/env bash\nprintf 'new-gif\\n' > assets/demo.gif\n", 0o755)
+
+	write(filepath.Join("app", "mygo.json"), "{\n  \"version\": \"1.0.0\"\n}\n", 0o644)
+	write("CHANGELOG.md", "# 更新日志\n\n## 1.0.0 (2026-01-01)\n\n- init\n", 0o644)
+	write(filepath.Join("assets", "demo.gif"), "old-gif\n", 0o644)
+
+	run(repo, "git", "add", ".")
+	run(repo, "git", "commit", "-m", "chore: init")
+	run(repo, "git", "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+	run(repo, "git", "push", "origin", "main", "v1.0.0")
+
+	write("feature.txt", "ok\n", 0o644)
+	run(repo, "git", "add", "feature.txt")
+	run(repo, "git", "commit", "-m", "feat: test feature")
+	if !ahead {
+		run(repo, "git", "push", "origin", "main")
+	}
+	return repo
+}
+
+func runRelease(t *testing.T, repo, stdin string, args ...string) (string, error) {
+	t.Helper()
+	cmdArgs := append([]string{filepath.Join(repo, "scripts", "release.sh")}, args...)
+	cmd := exec.Command("bash", cmdArgs...)
+	cmd.Dir = repo
+	cmd.Stdin = strings.NewReader(stdin)
+	binDir := filepath.Join(filepath.Dir(repo), "bin")
+	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func gitOutput(t *testing.T, repo string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = repo
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v 失败：%v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestReleaseScriptConfirmations(t *testing.T) {
+	t.Run("enter_and_yes_proceed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			stdin string
+		}{
+			{"enter", "\n\n"},
+			{"yes_and_Y", "yes\nY\n"},
+			{"y_and_YES", "y\nYES\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := setupReleaseTestRepo(t, true)
+				out, err := runRelease(t, repo, tc.stdin, "1.1.0")
+				if err != nil {
+					t.Fatalf("期望成功，实际失败：%v\n%s", err, out)
+				}
+				if got := strings.Count(out, "[Y/n]"); got != 2 {
+					t.Errorf("期望两处 [Y/n] 提示，实际 %d 处：\n%s", got, out)
+				}
+				if tag := gitOutput(t, repo, "tag", "-l", "v1.1.0"); tag != "v1.1.0" {
+					t.Errorf("期望创建 tag v1.1.0，实际 %q\n%s", tag, out)
+				}
+				if remoteTag := gitOutput(t, repo, "ls-remote", "--tags", "origin", "refs/tags/v1.1.0"); remoteTag == "" {
+					t.Errorf("期望已推送 tag v1.1.0 到 origin：\n%s", out)
+				}
+				gif, readErr := os.ReadFile(filepath.Join(repo, "assets", "demo.gif"))
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				if string(gif) != "new-gif\n" {
+					t.Errorf("期望 assets/demo.gif 更新为 new-gif，实际 %q", string(gif))
+				}
+			})
+		}
+	})
+
+	t.Run("non_yes_cancels_at_precheck", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			stdin string
+		}{
+			{"n", "n\n"},
+			{"other", "x\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := setupReleaseTestRepo(t, true)
+				out, err := runRelease(t, repo, tc.stdin, "1.1.0")
+				if err == nil {
+					t.Fatalf("期望取消并退出非 0，实际成功：\n%s", out)
+				}
+				if !strings.Contains(out, "已取消，没有改动任何文件。") {
+					t.Errorf("缺少预期取消提示：\n%s", out)
+				}
+				if status := gitOutput(t, repo, "status", "--porcelain"); status != "" {
+					t.Errorf("期望工作区干净，实际：%s", status)
+				}
+			})
+		}
+	})
+
+	t.Run("non_yes_cancels_and_reverts_final", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			stdin string
+		}{
+			{"n", "n\n"},
+			{"other", "x\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := setupReleaseTestRepo(t, false)
+				out, err := runRelease(t, repo, tc.stdin, "1.1.0")
+				if err == nil {
+					t.Fatalf("期望取消并退出非 0，实际成功：\n%s", out)
+				}
+				if !strings.Contains(out, "已取消，改动已还原。") {
+					t.Errorf("缺少预期取消提示：\n%s", out)
+				}
+				if status := gitOutput(t, repo, "status", "--porcelain"); status != "" {
+					t.Errorf("期望暂存区与工作区均干净，实际：%s", status)
+				}
+				raw, readErr := os.ReadFile(filepath.Join(repo, "app", "mygo.json"))
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				if !strings.Contains(string(raw), `"version": "1.0.0"`) {
+					t.Errorf("期望 app/mygo.json 还原到 1.0.0，实际：%s", raw)
+				}
+				gif, gifErr := os.ReadFile(filepath.Join(repo, "assets", "demo.gif"))
+				if gifErr != nil {
+					t.Fatal(gifErr)
+				}
+				if string(gif) != "old-gif\n" {
+					t.Errorf("期望 assets/demo.gif 还原到 old-gif，实际 %q", string(gif))
+				}
+				if tag := gitOutput(t, repo, "tag", "-l", "v1.1.0"); tag != "" {
+					t.Errorf("取消后不应创建 tag v1.1.0，实际：%q", tag)
+				}
+			})
+		}
+	})
+
+	t.Run("eof_aborts_and_reverts_final", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			ahead bool
+		}{
+			{"precheck", true},
+			{"final", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := setupReleaseTestRepo(t, tc.ahead)
+				out, err := runRelease(t, repo, "", "1.1.0")
+				if err == nil {
+					t.Fatalf("期望 EOF 报错退出，实际成功：\n%s", out)
+				}
+				if !strings.Contains(out, "需要交互输入确认，或加 --yes 跳过。") {
+					t.Errorf("缺少预期 EOF 提示：\n%s", out)
+				}
+				if status := gitOutput(t, repo, "status", "--porcelain"); status != "" {
+					t.Errorf("期望暂存区与工作区均干净，实际：%s", status)
+				}
+			})
+		}
+	})
+
+	t.Run("removed_flags_rejected", func(t *testing.T) {
+		for _, flag := range []string{"--skip-demo", "--no-push"} {
+			t.Run(strings.TrimPrefix(flag, "--"), func(t *testing.T) {
+				repo := setupReleaseTestRepo(t, false)
+				out, err := runRelease(t, repo, "", flag, "--dry-run")
+				if err == nil {
+					t.Fatalf("期望参数 %s 被拒绝，实际成功：\n%s", flag, out)
+				}
+				if !strings.Contains(out, "不认识的参数") {
+					t.Errorf("缺少预期报错「不认识的参数」：\n%s", out)
+				}
+			})
+		}
+	})
 }

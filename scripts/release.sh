@@ -5,8 +5,6 @@
 #   ./scripts/release.sh 1.11.0          # 指定版本（可带 v 前缀）
 #   ./scripts/release.sh --minor         # 手动覆盖成 Y+1，--patch、--major 同理
 #   ./scripts/release.sh --dry-run       # 只打印计划，不动文件、不提交、不推送
-#   ./scripts/release.sh --no-push       # 提交并打 tag，但不推
-#   ./scripts/release.sh --skip-demo     # 不重出演示动图（没装 ffmpeg 时用）
 #   ./scripts/release.sh --yes           # 不交互确认
 #
 # 顺序是「先全部做完再推送」：中途任何一步失败都不会留下推出去的半成品。
@@ -22,8 +20,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 dry_run=0
-push=1
-demo=1
 assume_yes=0
 kind=""
 version=""
@@ -31,8 +27,6 @@ version=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--dry-run) dry_run=1 ;;
-	--no-push) push=0 ;;
-	--skip-demo) demo=0 ;;
 	--yes | -y) assume_yes=1 ;;
 	--patch | --minor | --major) kind="${1#--}" ;;
 	-h | --help)
@@ -57,6 +51,25 @@ die() {
 
 step() {
 	printf '\n==> %s\n' "$1"
+}
+
+confirm() {
+	local prompt="$1" answer
+	printf '    %s [Y/n] ' "$prompt"
+	read -r answer || return 2
+	case "$answer" in
+	"" | y | Y | yes | YES) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+revert_release_files() {
+	local files=(app/mygo.json CHANGELOG.md)
+	if [ "${demo_changed:-0}" = 1 ]; then
+		files+=(assets/demo.gif)
+	fi
+	git reset -q HEAD -- "${files[@]}" 2>/dev/null || true
+	git checkout -- "${files[@]}" 2>/dev/null || true
 }
 
 # 版本号只有 app/mygo.json 一处，tag 由 check-version.sh 对齐。
@@ -141,11 +154,12 @@ if [ "$ahead" -gt 0 ]; then
 	git log --oneline --no-decorate origin/main..HEAD | sed 's/^/      /' | head -20
 	if [ "$ahead" -gt 20 ]; then echo "      ...（共 $ahead 个）"; fi
 	if [ "$assume_yes" = 0 ] && [ "$dry_run" = 0 ]; then
-		printf '    继续？[y/N] '
-		read -r answer || die "需要交互输入确认，或加 --yes 跳过。"
-		case "$answer" in
-		y | Y | yes) ;;
-		*) die "已取消，没有改动任何文件。" ;;
+		rc=0
+		confirm "继续？" || rc=$?
+		case "$rc" in
+		0) ;;
+		1) die "已取消，没有改动任何文件。" ;;
+		*) die "需要交互输入确认，或加 --yes 跳过。" ;;
 		esac
 	fi
 fi
@@ -208,11 +222,9 @@ if [ "$dry_run" = 0 ] && git ls-remote --exit-code --tags origin "refs/tags/v$ve
 	die "远程已有 tag v${version}。"
 fi
 
-if [ "$demo" = 1 ]; then
-	for bin in ffmpeg ffprobe; do
-		command -v "$bin" >/dev/null 2>&1 || die "没有 ${bin}（brew install ffmpeg），或者加 --skip-demo。"
-	done
-fi
+for bin in ffmpeg ffprobe; do
+	command -v "$bin" >/dev/null 2>&1 || die "没有 ${bin}（brew install ffmpeg）。"
+done
 
 echo "    发版：$cur_json → $version"
 if [ "$dry_run" = 1 ]; then
@@ -220,16 +232,12 @@ if [ "$dry_run" = 1 ]; then
 	echo "    改 app/mygo.json 的版本号为 $version"
 	echo "    按上个 tag 以来面向用户的提交补 CHANGELOG.md 的 $version 段（没有就自己写）"
 	echo "    ./scripts/check.sh"
-	if [ "$demo" = 1 ]; then echo "    ./scripts/render-demo.sh --gif"; fi
+	echo "    ./scripts/render-demo.sh --gif"
 	echo "    git add app/mygo.json CHANGELOG.md [assets/demo.gif]"
 	echo "    git commit -m 'chore: 发布 v$version'"
 	echo "    git tag -a v$version -m v$version"
 	echo "    ./scripts/check-version.sh --require-tag"
-	if [ "$push" = 1 ]; then
-		echo "    git push origin main && git push origin v$version"
-	else
-		echo "    （--no-push：不推送）"
-	fi
+	echo "    git push origin main && git push origin v$version"
 	exit 0
 fi
 
@@ -250,27 +258,21 @@ changelog_section
 step "跑校验（scripts/check.sh）"
 ./scripts/check.sh
 
-if [ "$demo" = 1 ]; then
-	step "重出演示动图"
-	log=$(mktemp)
-	if ! ./scripts/render-demo.sh --gif >"$log" 2>&1; then
-		echo "渲染失败，日志：" >&2
-		cat "$log" >&2
-		rm -f "$log"
-		die "演示动图渲染失败。"
-	fi
+step "重出演示动图"
+log=$(mktemp)
+if ! ./scripts/render-demo.sh --gif >"$log" 2>&1; then
+	echo "渲染失败，日志：" >&2
+	cat "$log" >&2
 	rm -f "$log"
-	if git diff --quiet -- assets/demo.gif; then
-		echo "    动图无变化"
-		demo_changed=0
-	else
-		echo "    动图有更新"
-		demo_changed=1
-	fi
-else
-	echo
-	echo "==> 跳过演示动图（--skip-demo）"
+	die "演示动图渲染失败。"
+fi
+rm -f "$log"
+if git diff --quiet -- assets/demo.gif; then
+	echo "    动图无变化"
 	demo_changed=0
+else
+	echo "    动图有更新"
+	demo_changed=1
 fi
 
 # ---- 提交与 tag ----
@@ -289,13 +291,17 @@ else
 	demo_note="演示动图无变化"
 fi
 if [ "$assume_yes" = 0 ]; then
-	printf '    确认提交并打 tag v%s？[y/N] ' "$version"
-	read -r answer || die "需要交互输入确认，或加 --yes 跳过。"
-	case "$answer" in
-	y | Y | yes) ;;
-	*)
-		git checkout -- app/mygo.json CHANGELOG.md assets/demo.gif 2>/dev/null || true
+	rc=0
+	confirm "确认提交并打 tag v${version}？" || rc=$?
+	case "$rc" in
+	0) ;;
+	1)
+		revert_release_files
 		die "已取消，改动已还原。"
+		;;
+	*)
+		revert_release_files
+		die "需要交互输入确认，或加 --yes 跳过。"
 		;;
 	esac
 fi
@@ -314,13 +320,6 @@ git tag -a "v$version" -m "v$version"
 ./scripts/check-version.sh --require-tag
 
 # ---- 推送 ----
-
-if [ "$push" = 0 ]; then
-	step "完成（--no-push，未推送）"
-	echo "    提交与 tag 都在本地。要发版再执行："
-	echo "    git push origin main && git push origin v$version"
-	exit 0
-fi
 
 step "推送"
 git push origin main
