@@ -1,133 +1,137 @@
 package main
 
-import "testing"
+import (
+	"testing"
 
-// stubShowSettingsWindow 用一个只记录分区的假实现替换真实窗口渲染，
-// 这样入口方法可以在测试里跑：不建窗口、不碰真实配置目录。
-func stubShowSettingsWindow(t *testing.T) *[]string {
-	t.Helper()
-	var calls []string
-	old := showSettingsWindow
-	showSettingsWindow = func(su *settingsUI) { calls = append(calls, su.section.Peek()) }
-	t.Cleanup(func() { showSettingsWindow = old })
+	"menubar-executor/internal/library"
+)
+
+func stubShowSettingsWindow(a *app) *[]library.Route {
+	var calls []library.Route
+	a.sys.showSettingsWindow = func(su *settingsUI) { calls = append(calls, su.route.Peek()) }
 	return &calls
 }
 
-// 首次启动仍落「设置」分区：新用户在这里录全局快捷键。
 func TestFirstRunOpensSettingsSection(t *testing.T) {
 	a := newTestApp(t)
-	calls := stubShowSettingsWindow(t)
+	calls := stubShowSettingsWindow(a)
 
 	a.openSettings()
 
 	if a.settingsUI == nil {
 		t.Fatal("入口应初始化 settingsUI")
 	}
-	if got := a.settingsUI.section.Peek(); got != "settings" {
-		t.Errorf("首次启动应打开 settings 分区, got %q", got)
+	if got := a.settingsUI.route.Peek(); got != library.SettingsRoute() {
+		t.Errorf("首次启动应切到 settings 路由, got %+v", got)
 	}
-	if got := a.settingsUI.route.Peek(); got != "settings" {
-		t.Errorf("首次启动应切到 settings 路由, got %q", got)
-	}
-	if len(*calls) != 1 || (*calls)[0] != "settings" {
-		t.Errorf("应只渲染一次 settings 分区, got %v", *calls)
+	if len(*calls) != 1 || (*calls)[0] != library.SettingsRoute() {
+		t.Errorf("应只渲染一次 settings 路由, got %+v", *calls)
 	}
 }
 
-// 托盘「设置」与 ⌘, 落「全部命令」侧栏。
 func TestSettingsEntriesOpenAllCommands(t *testing.T) {
 	a := newTestApp(t)
-	calls := stubShowSettingsWindow(t)
+	calls := stubShowSettingsWindow(a)
 
 	a.openLibraryWindow()
 
 	if a.settingsUI == nil {
 		t.Fatal("入口应初始化 settingsUI")
 	}
-	if got := a.settingsUI.section.Peek(); got != "commands" {
-		t.Errorf("设置入口应打开 commands 分区, got %q", got)
+	if got := a.settingsUI.route.Peek(); got != library.AllRoute() {
+		t.Errorf("设置入口应切到 all 路由, got %+v", got)
 	}
-	if got := a.settingsUI.route.Peek(); got != "all" {
-		t.Errorf("设置入口应切到 all 路由, got %q", got)
-	}
-	if len(*calls) != 1 || (*calls)[0] != "commands" {
-		t.Errorf("应只渲染一次 commands 分区, got %v", *calls)
+	if len(*calls) != 1 || (*calls)[0] != library.AllRoute() {
+		t.Errorf("应只渲染一次 all 路由, got %+v", *calls)
 	}
 }
 
-// 命令库窗口已经开着时（不管停在哪个侧栏），再按 ⌘, 或点托盘「设置」
-// 不切路由，只把窗口提到前台。
 func TestSettingsEntryKeepsRouteWhenWindowOpen(t *testing.T) {
-	cases := []struct{ route, section string }{
-		{"all", "commands"},
-		{"group:开发", "commands"},
-		{"history", "history"},
-		{"settings", "settings"},
+	cases := []struct {
+		name  string
+		route library.Route
+	}{
+		{"all", library.AllRoute()},
+		{"group:开发", library.GroupRoute("开发")},
+		{"history", library.HistoryRoute()},
+		{"settings", library.SettingsRoute()},
 	}
 	for _, tc := range cases {
-		t.Run(tc.route, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			a := newTestApp(t)
-			calls := stubShowSettingsWindow(t)
+			calls := stubShowSettingsWindow(a)
 			a.openLibraryWindow()
 			*calls = nil
 			a.settingsUI.route.Set(tc.route)
-			a.settingsUI.section.Set(tc.section)
 			a.settingsUI.listQ.Set("部署")
-
-			old := settingsWindowVisible
-			settingsWindowVisible = func(*settingsUI) bool { return true }
-			t.Cleanup(func() { settingsWindowVisible = old })
+			a.sys.settingsWindowVisible = func(*settingsUI) bool { return true }
 
 			a.openLibraryWindow()
 
 			if got := a.settingsUI.route.Peek(); got != tc.route {
-				t.Errorf("窗口已开着不应切路由, got %q", got)
-			}
-			if got := a.settingsUI.section.Peek(); got != tc.section {
-				t.Errorf("窗口已开着不应切分区, got %q", got)
+				t.Errorf("窗口已开着不应切路由, got %+v", got)
 			}
 			if got := a.settingsUI.listQ.Peek(); got != "部署" {
 				t.Errorf("窗口已开着不应清搜索词, got %q", got)
 			}
-			if len(*calls) != 1 || (*calls)[0] != tc.section {
-				t.Errorf("应只把窗口提到前台, got %v", *calls)
+			if len(*calls) != 1 || (*calls)[0] != tc.route {
+				t.Errorf("应只把窗口提到前台, got %+v", *calls)
 			}
 		})
 	}
 }
 
-// 面板空态的「打开命令库」「添加命令」按钮仍要落到命令库分区。
 func TestCommandLibraryEntryOpensCommandsSection(t *testing.T) {
 	a := newTestApp(t)
-	calls := stubShowSettingsWindow(t)
+	calls := stubShowSettingsWindow(a)
 
 	a.openCommandLibrary()
 
 	if a.settingsUI == nil {
 		t.Fatal("入口应初始化 settingsUI")
 	}
-	if got := a.settingsUI.section.Peek(); got != "commands" {
-		t.Errorf("命令库入口应打开 commands 分区, got %q", got)
+	if got := a.settingsUI.route.Peek(); got != library.AllRoute() {
+		t.Errorf("命令库入口应切到 all 路由, got %+v", got)
 	}
-	if got := a.settingsUI.route.Peek(); got != "all" {
-		t.Errorf("命令库入口应切到 all 路由, got %q", got)
-	}
-	if len(*calls) != 1 || (*calls)[0] != "commands" {
-		t.Errorf("应只渲染一次 commands 分区, got %v", *calls)
+	if len(*calls) != 1 || (*calls)[0] != library.AllRoute() {
+		t.Errorf("应只渲染一次 all 路由, got %+v", *calls)
 	}
 }
 
-// 执行历史入口保持不动，防止改分区映射时误伤。
+func TestOpenAndAddCommandCreatesAndSelectsNewDraft(t *testing.T) {
+	a := newTestApp(t)
+	calls := stubShowSettingsWindow(a)
+
+	a.openAndAddCommand()
+
+	if len(*calls) != 1 || (*calls)[0] != library.AllRoute() {
+		t.Fatalf("应只打开一次命令库窗口, got %+v", *calls)
+	}
+	su := a.settingsUI
+	if su == nil || len(su.cards) != 1 {
+		t.Fatalf("应新增 1 张命令卡片")
+	}
+	if got := su.selCmd.Peek(); got != su.cards[0].id {
+		t.Errorf("应选中新建命令 %q, got %q", su.cards[0].id, got)
+	}
+	if got := su.listQ.Peek(); got != "" {
+		t.Errorf("新增后应清空列表搜索词, got %q", got)
+	}
+	if !su.dirty() {
+		t.Error("未保存的新增命令应标为未保存")
+	}
+}
+
 func TestHistoryEntryOpensHistorySection(t *testing.T) {
 	a := newTestApp(t)
-	stubShowSettingsWindow(t)
+	stubShowSettingsWindow(a)
 
-	a.openHistory()
+	a.openSettingsRoute(library.HistoryRoute())
 
 	if a.settingsUI == nil {
 		t.Fatal("入口应初始化 settingsUI")
 	}
-	if got := a.settingsUI.section.Peek(); got != "history" {
-		t.Errorf("历史入口应打开 history 分区, got %q", got)
+	if got := a.settingsUI.route.Peek(); got != library.HistoryRoute() {
+		t.Errorf("历史入口应打开 history 路由, got %+v", got)
 	}
 }

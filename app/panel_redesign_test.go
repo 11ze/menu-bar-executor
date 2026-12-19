@@ -30,9 +30,9 @@ func TestPanelMinimalChrome(t *testing.T) {
 func TestPanelCopyAutoOutputShowsFeedbackWithoutExecuting(t *testing.T) {
 	a := panelClickApp(t)
 	var copied string
-	origCopy := copyToClipboard
-	copyToClipboard = func(text string) { copied = text }
-	t.Cleanup(func() { copyToClipboard = origCopy })
+	clk := &fakeClock{}
+	a.sys.copyToClipboard = func(text string) { copied = text }
+	a.sys.afterFunc = clk.after
 
 	a.auto.Set(map[string]autoState{
 		"C1": {Text: "已清理 1.2 GB", Full: "已清理 DerivedData 1.2 GB\n共 4812 个文件"},
@@ -177,9 +177,9 @@ func TestPanelCommandsIndentRightOfGroupHeader(t *testing.T) {
 func TestPanelCopyAutoOutputKeepsFocusAndAllowsNextRowClick(t *testing.T) {
 	a := panelClickApp(t)
 	var copied int
-	origCopy := copyToClipboard
-	copyToClipboard = func(string) { copied++ }
-	t.Cleanup(func() { copyToClipboard = origCopy })
+	clk := &fakeClock{}
+	a.sys.copyToClipboard = func(string) { copied++ }
+	a.sys.afterFunc = clk.after
 
 	a.auto.Set(map[string]autoState{
 		"C1": {Text: "已清理 1.2 GB", Full: "已清理 1.2 GB"},

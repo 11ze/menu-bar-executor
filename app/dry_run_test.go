@@ -4,35 +4,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"menubar-executor/internal/config"
+	"menubar-executor/internal/library"
 	"menubar-executor/internal/runner"
 )
-
-// stubRun 换掉真正跑命令的入口：dryRun 的 goroutine 结束时要更新窗口，
-// 测试里没有窗口，真跑会炸。它把每次开跑都发到 channel 上。
-func stubRun(t *testing.T) <-chan struct{} {
-	t.Helper()
-	started := make(chan struct{}, 8)
-	old := runCommand
-	runCommand = func(runner.Command, func(runner.Outcome)) *runner.Handle {
-		started <- struct{}{}
-		return nil
-	}
-	t.Cleanup(func() { runCommand = old })
-	return started
-}
 
 func dryRunCard(name string) *commandCard {
 	return newCard(&config.Command{ID: "C1", Name: name, Command: "true"})
 }
 
-// 试跑只留一份进行中的任务：30 秒的命令被连点两次，就会起两个进程、
-// 排两个模态弹窗。
 func TestDryRunIgnoresSecondClickWhileRunning(t *testing.T) {
-	started := stubRun(t)
-	su := &settingsUI{a: newTestApp(t), running: ui.NewSignal(false)}
+	a := newTestApp(t)
+	started := make(chan struct{}, 8)
+	a.sys.runCommand = func(runner.Command, func(runner.Outcome)) *runner.Handle {
+		started <- struct{}{}
+		return nil
+	}
+	su := &settingsUI{a: a, running: ui.NewSignal(false)}
 	c := dryRunCard("试跑用")
 
 	su.dryRun(c)
@@ -53,10 +44,11 @@ func TestDryRunIgnoresSecondClickWhileRunning(t *testing.T) {
 	}
 }
 
-// 进行态落在按钮上：结果由原生弹窗给出，这段等待不该再占一条 toast。
 func TestRunButtonShowsRunningState(t *testing.T) {
 	running := ui.NewSignal(false)
-	su := &settingsUI{a: newTestApp(t), running: running}
+	a := newTestApp(t)
+	su := newSettingsUI(a, library.AllRoute())
+	su.running = running
 	c := dryRunCard("试跑用")
 	tt := ui.NewTester(func() { su.inspectorFor(c) }, 512, 620)
 	defer tt.Close()
@@ -75,12 +67,44 @@ func TestRunButtonShowsRunningState(t *testing.T) {
 	}
 }
 
-// 跑完必须把按钮放回来。真正的收尾回调后面跟着原生结果弹窗，测试里弹不出来
-// （Dialog.Message 要真实 app），所以单独钉住收尾那一步：它把进行态清掉。
-func TestDryRunFinishResetsRunning(t *testing.T) {
-	su := &settingsUI{a: newTestApp(t), running: ui.NewSignal(true)}
-	su.finishDryRun()
+func TestDryRunCompletesDialogCopiesAndResetsRunning(t *testing.T) {
+	a := newTestApp(t)
+	var (
+		dialog mygo.MessageOptions
+		copied string
+		doneCh = make(chan func(runner.Outcome), 1)
+	)
+	a.sys.runCommand = func(req runner.Command, onDone func(runner.Outcome)) *runner.Handle {
+		doneCh <- onDone
+		return nil
+	}
+	a.sys.showMessage = func(opts mygo.MessageOptions) (mygo.MessageResult, error) {
+		dialog = opts
+		return mygo.MessageResult{Button: 1}, nil
+	}
+	a.sys.copyToClipboard = func(text string) {
+		copied = text
+	}
+
+	su := &settingsUI{a: a, running: ui.NewSignal(false)}
+	c := dryRunCard("试跑用")
+	su.dryRun(c)
+
+	var onDone func(runner.Outcome)
+	select {
+	case onDone = <-doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("试跑未调用 runCommand")
+	}
+	onDone(runner.Outcome{Success: true, ExitCode: 0, Output: "hello world\n"})
+
 	if su.running.Peek() {
-		t.Error("跑完了按钮还在进行态：会一直卡在「试跑中…」")
+		t.Fatal("试跑结束后 running 没复位")
+	}
+	if dialog.Title != "试跑: 试跑用" || dialog.Message != "退出码 0" || dialog.Detail != "hello world" {
+		t.Fatalf("弹窗内容不对: %+v", dialog)
+	}
+	if copied != "hello world\n" {
+		t.Fatalf("点复制输出写入剪贴板 = %q, want %q", copied, "hello world\n")
 	}
 }

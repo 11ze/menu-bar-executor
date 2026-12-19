@@ -1,9 +1,13 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"menubar-executor/internal/config"
+	"menubar-executor/internal/runner"
 )
 
 // 通知 ID 里带着目标信息：执行通知带历史记录 ID。
@@ -39,5 +43,51 @@ func TestSelectHistoryRecord(t *testing.T) {
 	su.selectHistoryRecord("")
 	if got := su.histSel.Peek(); got != "abc" {
 		t.Errorf("空 ID 不该清选中，histSel = %q", got)
+	}
+}
+
+func TestBuildNotification(t *testing.T) {
+	cmd := &config.Command{ID: "C1", Name: "部署"}
+
+	ok := buildNotification(cmd, runner.Outcome{Success: true, Output: "  done\n"}, "REC1")
+	if ok.Title != appName || ok.Subtitle != "命令: 部署" || ok.ID != "history:REC1" || ok.Body != "输出: done" {
+		t.Fatalf("success notification = %+v", ok)
+	}
+
+	empty := buildNotification(cmd, runner.Outcome{Success: true, Output: "  "}, "REC2")
+	if empty.Body != "" {
+		t.Fatalf("empty success body = %q, want empty", empty.Body)
+	}
+
+	failCode := buildNotification(cmd, runner.Outcome{Success: false, ExitCode: 2, Output: "err detail"}, "REC3")
+	if failCode.Body != "错误: 退出码 2\n输出: err detail" {
+		t.Fatalf("failCode body = %q", failCode.Body)
+	}
+
+	// Failure 与 Output 相同时不重复拼两遍。
+	failDup := buildNotification(cmd, runner.Outcome{Success: false, Failure: "boom", Output: "boom\n"}, "REC4")
+	if failDup.Body != "错误: boom" {
+		t.Fatalf("failDup body = %q", failDup.Body)
+	}
+
+	long := strings.Repeat("x", 150)
+	trunc := buildNotification(cmd, runner.Outcome{Success: true, Output: long}, "REC5")
+	if got := len([]rune(strings.TrimPrefix(trunc.Body, "输出: "))); got != 100 {
+		t.Fatalf("truncated runes = %d, want 100", got)
+	}
+}
+
+func TestRunnerCommandFor(t *testing.T) {
+	dir := "  /tmp/work  "
+	req := runnerCommandFor(&config.Command{
+		Command:          "echo hi",
+		WorkingDirectory: &dir,
+		DirectExecution:  true,
+	})
+	if req.Command != "echo hi" || req.WorkingDirectory != "/tmp/work" || !req.DirectExecution {
+		t.Fatalf("runnerCommandFor = %+v", req)
+	}
+	if req.Timeout != runner.DefaultTimeout || req.MaxOutputBytes != runner.DefaultMaxOutputBytes {
+		t.Fatalf("defaults mismatch: %+v", req)
 	}
 }

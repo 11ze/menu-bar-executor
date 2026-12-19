@@ -1,7 +1,7 @@
 package main
 
 import (
-	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -9,35 +9,26 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"menubar-executor/internal/config"
+	"menubar-executor/internal/library"
 )
 
 // 「未保存」提示依赖 dirty() 的订阅：基准变了也要重新判断，
 // 否则新增又删掉回到原样后提示不会消失。
 func TestDirtyTracksBaseline(t *testing.T) {
-	su := &settingsUI{
-		a:        &app{settings: config.Settings{}},
-		rev:      ui.NewSignal(0),
-		cardsSig: ui.NewSignalFunc([]*commandCard{}, func(a, b []*commandCard) bool { return false }),
-	}
-	su.markSaved()
+	a := newTestApp(t)
+	su := newLibraryUI(a)
 	dirty := ui.NewMemo(su.dirty)
 	if dirty.Get() {
 		t.Fatal("new settings should not be dirty")
 	}
 
 	cmd := config.Command{ID: "n", Name: "新命令", Command: "echo hi", Notification: true}
-	su.a.settings.Commands = append(su.a.settings.Commands, cmd)
-	su.cards = []*commandCard{newCard(&cmd)}
-	su.cardsSig.Set(su.cards)
-	su.refreshDirty()
+	su.appendNewCommand(cmd)
 	if !dirty.Get() {
 		t.Fatal("多出一条命令应算未保存")
 	}
 
-	su.a.settings.Commands = nil
-	su.cards = nil
-	su.cardsSig.Set(nil)
-	su.refreshDirty()
+	su.undoCard("n")
 	if dirty.Get() {
 		t.Fatal("回到磁盘原样后不该再算未保存")
 	}
@@ -45,39 +36,28 @@ func TestDirtyTracksBaseline(t *testing.T) {
 
 func TestDirtyTracksFieldEdits(t *testing.T) {
 	cmd := config.Command{ID: "a", Name: "one", Command: "echo one", Notification: true}
-	st := config.Settings{Commands: []config.Command{cmd}}
-	card := newCard(&cmd)
-	su := &settingsUI{
-		a:        &app{settings: st},
-		cards:    []*commandCard{card},
-		rev:      ui.NewSignal(0),
-		cardsSig: ui.NewSignalFunc([]*commandCard{card}, func(a, b []*commandCard) bool { return false }),
-	}
-	su.markSaved()
+	a := newTestApp(t)
+	seedTestSettings(a, config.Settings{Commands: []config.Command{cmd}})
+	su := newLibraryUI(a)
 	dirty := ui.NewMemo(su.dirty)
 	if dirty.Get() {
 		t.Fatal("unchanged card should not be dirty")
 	}
 
-	card.name.Set("one edited")
+	su.cards[0].name.Set("one edited")
 	su.refreshDirty()
 	if !dirty.Get() {
 		t.Fatal("field edit should mark dirty")
 	}
 
-	// 保存后基准跟上卡片当前值，提示要消失。
-	st.Commands[0].Name = "one edited"
-	su.a.settings = st
-	su.markSaved()
-	su.refreshDirty()
+	if !su.saveCard("a") {
+		t.Fatal("saveCard failed")
+	}
 	if dirty.Get() {
 		t.Fatal("saved settings should clear the badge")
 	}
 }
 
-// 搜索范围跟着侧栏路由走：在分组/未分组里搜只能命中该范围，
-// 「全部命令」才跨组搜。回归旧行为（搜索时忽略分组）会让用户在分组里
-// 搜出别的分组的同名命令，改错对象。
 func TestVisibleCardsSearchFollowsRoute(t *testing.T) {
 	dev, test := "开发", "测试"
 	cmds := []config.Command{
@@ -85,18 +65,9 @@ func TestVisibleCardsSearchFollowsRoute(t *testing.T) {
 		{ID: "b", Name: "Git 状态", Command: "git status", Group: &test},
 		{ID: "c", Name: "Git 清理", Command: "git clean -fd"},
 	}
-	cards := make([]*commandCard, 0, len(cmds))
-	for i := range cmds {
-		cards = append(cards, newCard(&cmds[i]))
-	}
-	su := &settingsUI{
-		a:        &app{settings: config.Settings{Commands: cmds}},
-		cards:    cards,
-		route:    ui.NewSignal("all"),
-		listQ:    ui.NewSignal(""),
-		rev:      ui.NewSignal(0),
-		cardsSig: ui.NewSignalFunc(cards, func(a, b []*commandCard) bool { return false }),
-	}
+	a := newTestApp(t)
+	seedTestSettings(a, config.Settings{Commands: cmds})
+	su := newLibraryUI(a)
 	ids := func() string {
 		var out []string
 		for _, c := range su.visibleCards() {
@@ -106,27 +77,29 @@ func TestVisibleCardsSearchFollowsRoute(t *testing.T) {
 	}
 
 	cases := []struct {
-		route, query, want string
+		route library.Route
+		query string
+		want  string
 	}{
-		{"all", "", "a,b,c"},
-		{"all", "git", "a,b,c"},
-		{"all", "开发", "a"}, // 全部命令里也能按分组名找
-		{"group:开发", "", "a"},
-		{"group:开发", "git", "a"},
-		{"group:开发", "clean", ""}, // 别组的命中不能串进来
-		{"ungrouped", "", "c"},
-		{"ungrouped", "git", "c"},
-		{"ungrouped", "开发", ""}, // 未分组范围里不按分组名匹配
+		{library.AllRoute(), "", "a,b,c"},
+		{library.AllRoute(), "git", "a,b,c"},
+		{library.AllRoute(), "开发", "a"},
+		{library.GroupRoute("开发"), "", "a"},
+		{library.GroupRoute("开发"), "git", "a"},
+		{library.GroupRoute("开发"), "clean", ""},
+		{library.UngroupedRoute(), "", "c"},
+		{library.UngroupedRoute(), "git", "c"},
+		{library.UngroupedRoute(), "开发", ""},
 	}
 	for _, c := range cases {
 		su.route.Set(c.route)
 		su.listQ.Set(c.query)
 		if got := ids(); got != c.want {
-			t.Errorf("route=%s query=%q: got %q, want %q", c.route, c.query, got, c.want)
+			t.Errorf("route=%+v query=%q: got %q, want %q", c.route, c.query, got, c.want)
 		}
 	}
 
-	su.route.Set("group:开发")
+	su.route.Set(library.GroupRoute("开发"))
 	su.listQ.Set("git")
 	if got := su.listTitle(); got != "「开发」搜索结果" {
 		t.Errorf("listTitle = %q, want 「开发」搜索结果", got)
@@ -134,11 +107,11 @@ func TestVisibleCardsSearchFollowsRoute(t *testing.T) {
 	if got := su.listPlaceholder(); got != "在「开发」中搜索" {
 		t.Errorf("listPlaceholder = %q, want 在「开发」中搜索", got)
 	}
-	su.route.Set("ungrouped")
+	su.route.Set(library.UngroupedRoute())
 	if got := su.listPlaceholder(); got != "在「未分组」中搜索" {
 		t.Errorf("listPlaceholder = %q, want 在「未分组」中搜索", got)
 	}
-	su.route.Set("all")
+	su.route.Set(library.AllRoute())
 	su.listQ.Set("")
 	if got := su.listTitle(); got != "全部命令" {
 		t.Errorf("listTitle = %q, want 全部命令", got)
@@ -200,30 +173,32 @@ func TestSettingsCloseAllowsQuit(t *testing.T) {
 // 否则用户点一次排序就把没确认的内容写进了配置。
 func TestReorderGroupKeepsUnappliedEdits(t *testing.T) {
 	dev, test := "开发", "测试"
-	st := config.Settings{
+	a := newTestApp(t)
+	seedTestSettings(a, config.Settings{
 		Commands: []config.Command{
-			{ID: "a", Name: "one", Command: "echo one", Group: &dev},
-			{ID: "b", Name: "two", Command: "echo two", Group: &test},
+			{ID: idA, Name: "one", Command: "echo one", Group: &dev},
+			{ID: idB, Name: "two", Command: "echo two", Group: &test},
 		},
 		GroupOrder: []string{"开发", "测试"},
-	}
-	// 卡片上有未保存的编辑，reorderGroup 不应把它带进 Commands。
-	card := newCard(&st.Commands[0])
-	card.name.Set("one edited")
+	})
+	su := newLibraryUI(a)
+	su.cards[0].name.Set("one edited")
 
-	if !reorderGroup(&st, "测试", -1) {
-		t.Fatal("下移之后顺序应发生变化")
-	}
-	if got := strings.Join(st.GroupOrder, ","); got != "测试,开发" {
+	su.moveGroup("测试", -1)
+	saved := loadSettings(t, a)
+	if got := strings.Join(saved.GroupOrder, ","); got != "测试,开发" {
 		t.Errorf("GroupOrder = %q, want 测试,开发", got)
 	}
-	if st.Commands[0].Name != "one" || st.Commands[0].Group == nil || *st.Commands[0].Group != "开发" {
-		t.Errorf("排序不该改 Commands: %+v", st.Commands[0])
+	if saved.Commands[0].Name != "one" || saved.Commands[0].Group == nil || *saved.Commands[0].Group != "开发" {
+		t.Errorf("排序不该提交未保存编辑: %+v", saved.Commands[0])
+	}
+	if !su.dirty() {
+		t.Error("排序后未保存编辑应保留")
 	}
 
-	// 已经在最前面的组再上移：顺序不变。
-	if reorderGroup(&st, "测试", -1) {
-		t.Errorf("边界上移不该改变顺序: %v", st.GroupOrder)
+	su.moveGroup("测试", -1)
+	if got := strings.Join(a.store.Current().GroupOrder, ","); got != "测试,开发" {
+		t.Errorf("边界上移不该改变顺序: %v", got)
 	}
 }
 
@@ -232,13 +207,11 @@ func TestReorderGroupKeepsUnappliedEdits(t *testing.T) {
 // 切开关等于什么都没发生（系统登录项也不会注册）。
 func TestPrefsPersistImmediately(t *testing.T) {
 	a := newTestApp(t)
-	applied := stubLoginItem(t, false, nil)
-	su := &settingsUI{
-		a:             a,
-		launchAtLogin: ui.NewSignal(false),
-		inputSource:   ui.NewSignal("不切换"),
-		inputIDs:      map[string]string{"不切换": "", "ABC": "com.apple.keylayout.ABC"},
-	}
+	applied := stubLoginItem(a, false, nil)
+	su := newSettingsUI(a, library.SettingsRoute())
+	su.launchAtLogin = ui.NewSignal(false)
+	su.inputSource = ui.NewSignal("不切换")
+	su.inputIDs = map[string]string{"不切换": "", "ABC": "com.apple.keylayout.ABC"}
 	// 用户在设置分区拨开关、选中输入法。
 	su.launchAtLogin.Set(true)
 	su.inputSource.Set("ABC")
@@ -263,18 +236,13 @@ func TestPrefsPersistImmediately(t *testing.T) {
 // 也不能把「未保存」标记抹掉。
 func TestPrefsChangedKeepsUnsavedCardEdits(t *testing.T) {
 	a := newTestApp(t)
-	a.settings.Commands = []config.Command{{ID: "a", Name: "one", Command: "echo one"}}
-	stubLoginItem(t, false, nil)
-	card := newCard(&a.settings.Commands[0])
-	card.name.Set("one edited")
-	su := &settingsUI{
-		a:             a,
-		cards:         []*commandCard{card},
-		launchAtLogin: ui.NewSignal(true),
-		inputSource:   ui.NewSignal("不切换"),
-		inputIDs:      map[string]string{"不切换": ""},
-	}
-	su.markSaved()
+	seedTestSettings(a, config.Settings{Commands: []config.Command{{ID: "a", Name: "one", Command: "echo one"}}})
+	stubLoginItem(a, false, nil)
+	su := newLibraryUI(a)
+	su.cards[0].name.Set("one edited")
+	su.launchAtLogin = ui.NewSignal(true)
+	su.inputSource = ui.NewSignal("不切换")
+	su.inputIDs = map[string]string{"不切换": ""}
 	su.prefsChanged()
 
 	saved, err := config.LoadSettings(a.settingsPath)
@@ -295,7 +263,7 @@ func TestPrefsChangedKeepsUnsavedCardEdits(t *testing.T) {
 // 更新的两个开关归 updater 插件，不写 settings.json：点一下就得交给插件。
 func TestSetAutoCheckPrefWritesOnlyChecks(t *testing.T) {
 	a := newTestApp(t)
-	calls := stubUpdatePrefs(t, true, false)
+	calls := stubUpdatePrefs(a, true, false)
 	su := &settingsUI{
 		a:            a,
 		autoCheck:    ui.NewSignal(false),
@@ -315,7 +283,7 @@ func TestSetAutoCheckPrefWritesOnlyChecks(t *testing.T) {
 // 对称的另一半：拨自动下载不能反过来覆盖自动检查。
 func TestSetAutoDownloadPrefWritesOnlyDownloads(t *testing.T) {
 	a := newTestApp(t)
-	calls := stubUpdatePrefs(t, true, false)
+	calls := stubUpdatePrefs(a, true, false)
 	su := &settingsUI{
 		a:            a,
 		autoCheck:    ui.NewSignal(false),
@@ -334,31 +302,41 @@ func TestSetAutoDownloadPrefWritesOnlyDownloads(t *testing.T) {
 // 「保存并关闭」靠 commit 的返回值决定要不要关窗。保存没成功还关，
 // 失败提示会跟着窗口一起消失，用户以为改动存上了。
 func TestCommitReportsWhetherItSaved(t *testing.T) {
-	stubLoginItem(t, false, nil)
-	if !bareSettingsUI(newTestApp(t)).commit() {
+	okApp := newTestApp(t)
+	stubLoginItem(okApp, false, nil)
+	if !bareSettingsUI(okApp).commit() {
 		t.Fatal("保存成功却报失败")
 	}
 
 	broken := newTestApp(t)
-	broken.settingsErr = errors.New("settings.json 无法解析")
+	stubLoginItem(broken, false, nil)
+	if err := os.WriteFile(broken.settingsPath, []byte("{bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	broken.loadSettings()
 	if bareSettingsUI(broken).commit() {
 		t.Error("保存失败却报成功：调用方会照样关掉窗口")
 	}
 }
 
-// 「保存并关闭」写不成功就得留住窗口：失败提示只在窗口里看得见，
-// 关掉等于什么都没说，用户还会以为改动存上了。
 func TestCloseKeepsWindowWhenSaveFails(t *testing.T) {
-	stubLoginItem(t, false, nil)
 	broken := newTestApp(t)
-	broken.settingsErr = errors.New("settings.json 无法解析")
+	stubLoginItem(broken, false, nil)
+	if err := os.WriteFile(broken.settingsPath, []byte("{bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	broken.loadSettings()
 	if bareSettingsUI(broken).applyCloseChoice(0) {
 		t.Error("保存失败还是把窗口关了")
 	}
-	if bareSettingsUI(newTestApp(t)).applyCloseChoice(0) != true {
+	okApp := newTestApp(t)
+	stubLoginItem(okApp, false, nil)
+	if bareSettingsUI(okApp).applyCloseChoice(0) != true {
 		t.Error("保存成功却没关窗")
 	}
-	if bareSettingsUI(newTestApp(t)).applyCloseChoice(2) {
+	cancelApp := newTestApp(t)
+	stubLoginItem(cancelApp, false, nil)
+	if bareSettingsUI(cancelApp).applyCloseChoice(2) {
 		t.Error("点取消不该关窗")
 	}
 }
@@ -366,12 +344,10 @@ func TestCloseKeepsWindowWhenSaveFails(t *testing.T) {
 // bareSettingsUI 造一个只够跑 commit 的 settingsUI：信号齐、窗口与卡片列表
 // 为空，因此不会碰到真实窗口。
 func bareSettingsUI(a *app) *settingsUI {
-	return &settingsUI{
-		a:             a,
-		launchAtLogin: ui.NewSignal(false),
-		inputSource:   ui.NewSignal(""),
-		rev:           ui.NewSignal(0),
-	}
+	su := newSettingsUI(a, library.AllRoute())
+	su.launchAtLogin = ui.NewSignal(false)
+	su.inputSource = ui.NewSignal("")
+	return su
 }
 
 // savedToast 找出画面里的「已保存」提示，返回它的文本。
@@ -388,8 +364,9 @@ func savedToast(tt *ui.Tester) (string, bool) {
 // 过期，再打开窗口也没有了（见 status_toast.go）。所以「保存并关闭」写盘成功
 // 就不该弹提示——窗口关掉本身就是结果。
 func TestCloseChoiceDoesNotToastOnSave(t *testing.T) {
-	stubLoginItem(t, false, nil)
-	su := bareSettingsUI(newTestApp(t))
+	a := newTestApp(t)
+	stubLoginItem(a, false, nil)
+	su := bareSettingsUI(a)
 	tt := ui.NewTester(func() {
 		ui.Button("保存并关闭").OnClick(func() { su.applyCloseChoice(0) })
 	}, 400, 200)

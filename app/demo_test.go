@@ -69,12 +69,13 @@ func demoCommands() ([]config.Command, []string) {
 func demoApp() *app {
 	cmds, order := demoCommands()
 	a := &app{
-		query:    ui.NewSignal(""),
-		model:    ui.NewSignalFunc(palette.Model{}, modelEqual),
-		sel:      ui.NewSignal(""),
-		auto:     ui.NewSignalFunc(map[string]autoState{}, maps.Equal),
-		handles:  map[string]*runner.Handle{},
-		settings: config.Settings{Commands: cmds, GroupOrder: order},
+		sys:     defaultSysDeps(),
+		query:   ui.NewSignal(""),
+		model:   ui.NewSignalFunc(palette.Model{}, modelEqual),
+		sel:     ui.NewSignal(""),
+		auto:    ui.NewSignalFunc(map[string]autoState{}, maps.Equal),
+		handles: map[string]*runner.Handle{},
+		store:   config.NewStore("", config.Settings{Commands: cmds, GroupOrder: order}),
 	}
 	a.rebuild()
 	return a

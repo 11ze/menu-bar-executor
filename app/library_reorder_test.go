@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"menubar-executor/internal/config"
+	"menubar-executor/internal/library"
 	"menubar-executor/internal/palette"
 )
 
@@ -15,11 +16,11 @@ import (
 // 所以拖完 settings.Commands 与卡片要一起换序并落盘，不必再点「保存更改」。
 func TestLibraryCommandDragReorders(t *testing.T) {
 	a := newTestApp(t)
-	a.settings = config.Settings{Commands: []config.Command{
+	seedTestSettings(a, config.Settings{Commands: []config.Command{
 		{ID: "C1", Name: "第一条", Command: "echo 1", Notification: true},
 		{ID: "C2", Name: "第二条", Command: "echo 2", Notification: true},
 		{ID: "C3", Name: "第三条", Command: "echo 3", Notification: true},
-	}}
+	}})
 	su := newLibraryUI(a)
 
 	tt := ui.NewTester(func() { su.commandsRoute() }, 820, 560)
@@ -39,7 +40,7 @@ func TestLibraryCommandDragReorders(t *testing.T) {
 	tt.Frame()
 
 	want := []string{"C2", "C3", "C1"}
-	if got := commandIDs(a.settings.Commands); !slices.Equal(got, want) {
+	if got := commandIDs(a.store.Current().Commands); !slices.Equal(got, want) {
 		t.Fatalf("settings.Commands 顺序 = %v，想要 %v", got, want)
 	}
 	if got := cardIDs(su.cardsSig.Peek()); !slices.Equal(got, want) {
@@ -60,11 +61,11 @@ func TestLibraryCommandDragReorders(t *testing.T) {
 // 拖到目标行的上半区是插到它前面：同一条命令往上拖不会跑到它后面。
 func TestLibraryCommandDragAbove(t *testing.T) {
 	a := newTestApp(t)
-	a.settings = config.Settings{Commands: []config.Command{
+	seedTestSettings(a, config.Settings{Commands: []config.Command{
 		{ID: "C1", Name: "第一条", Command: "echo 1", Notification: true},
 		{ID: "C2", Name: "第二条", Command: "echo 2", Notification: true},
 		{ID: "C3", Name: "第三条", Command: "echo 3", Notification: true},
-	}}
+	}})
 	su := newLibraryUI(a)
 
 	tt := ui.NewTester(func() { su.commandsRoute() }, 820, 560)
@@ -83,7 +84,7 @@ func TestLibraryCommandDragAbove(t *testing.T) {
 	tt.Frame()
 
 	want := []string{"C3", "C1", "C2"}
-	if got := commandIDs(a.settings.Commands); !slices.Equal(got, want) {
+	if got := commandIDs(a.store.Current().Commands); !slices.Equal(got, want) {
 		t.Fatalf("settings.Commands 顺序 = %v，想要 %v", got, want)
 	}
 }
@@ -92,10 +93,10 @@ func TestLibraryCommandDragAbove(t *testing.T) {
 // 否则用户在别处输了一半的名字会悄悄变成「已保存」。
 func TestLibraryCommandDragKeepsUnsavedEdits(t *testing.T) {
 	a := newTestApp(t)
-	a.settings = config.Settings{Commands: []config.Command{
+	seedTestSettings(a, config.Settings{Commands: []config.Command{
 		{ID: "C1", Name: "第一条", Command: "echo 1", Notification: true},
 		{ID: "C2", Name: "第二条", Command: "echo 2", Notification: true},
-	}}
+	}})
 	su := newLibraryUI(a)
 	su.cardsSig.Peek()[0].name.Set("改过的名字")
 
@@ -115,7 +116,7 @@ func TestLibraryCommandDragKeepsUnsavedEdits(t *testing.T) {
 	tt.Frame()
 
 	// 顺序变了，但 C1 的名字还是落盘时的旧值。
-	for _, c := range a.settings.Commands {
+	for _, c := range a.store.Current().Commands {
 		if c.ID == "C1" && c.Name != "第一条" {
 			t.Fatalf("拖拽把未保存的字段写进了 settings：C1.Name = %q", c.Name)
 		}
@@ -130,13 +131,13 @@ func TestLibraryCommandDragKeepsUnsavedEdits(t *testing.T) {
 func TestLibraryCommandDragToGroup(t *testing.T) {
 	a := newTestApp(t)
 	dev := "开发"
-	a.settings = config.Settings{
+	seedTestSettings(a, config.Settings{
 		Commands: []config.Command{
 			{ID: "C1", Name: "第一条", Command: "echo 1", Notification: true},
 			{ID: "C2", Name: "第二条", Command: "echo 2", Notification: true},
 		},
 		GroupOrder: []string{dev},
-	}
+	})
 	su := newLibraryUI(a)
 	su.syncGroups()
 
@@ -160,7 +161,7 @@ func TestLibraryCommandDragToGroup(t *testing.T) {
 	tt.Drag(from.Center(), to.Center())
 	tt.Frame()
 
-	if g := a.settings.Commands[0].Group; g == nil || *g != dev {
+	if g := a.store.Current().Commands[0].Group; g == nil || *g != dev {
 		t.Fatalf("拖到分组后 Group = %v，想要 %q", g, dev)
 	}
 }
@@ -170,13 +171,13 @@ func TestLibraryCommandDragToGroup(t *testing.T) {
 func TestLibraryCommandDragAcrossGroups(t *testing.T) {
 	a := newTestApp(t)
 	dev, ops := "开发", "运维"
-	a.settings = config.Settings{
+	seedTestSettings(a, config.Settings{
 		Commands: []config.Command{
 			{ID: "C1", Name: "第一条", Command: "echo 1", Notification: true, Group: &dev},
 			{ID: "C2", Name: "第二条", Command: "echo 2", Notification: true, Group: &ops},
 		},
 		GroupOrder: []string{dev, ops},
-	}
+	})
 	su := newLibraryUI(a)
 	su.syncGroups()
 
@@ -196,10 +197,10 @@ func TestLibraryCommandDragAcrossGroups(t *testing.T) {
 	tt.Drag(from.Center(), ui.Point{X: to.Center().X, Y: to.Y + to.H - 3})
 	tt.Frame()
 
-	if got := commandIDs(a.settings.Commands); !slices.Equal(got, []string{"C2", "C1"}) {
+	if got := commandIDs(a.store.Current().Commands); !slices.Equal(got, []string{"C2", "C1"}) {
 		t.Fatalf("settings.Commands 顺序 = %v，想要 [C2 C1]", got)
 	}
-	for _, c := range a.settings.Commands {
+	for _, c := range a.store.Current().Commands {
 		if c.Group == nil || *c.Group != ops {
 			t.Fatalf("%s 的分组 = %v，想要 %q", c.ID, c.Group, ops)
 		}
@@ -212,25 +213,10 @@ func TestLibraryCommandDragAcrossGroups(t *testing.T) {
 // newLibraryUI 造一个能渲染命令分区的 settingsUI：卡片与 settings 一一对应，
 // 面板重建需要的信号也在。
 func newLibraryUI(a *app) *settingsUI {
-	cards := make([]*commandCard, 0, len(a.settings.Commands))
-	for i := range a.settings.Commands {
-		cards = append(cards, newCard(&a.settings.Commands[i]))
-	}
 	a.query = ui.NewSignal("")
 	a.model = ui.NewSignalFunc(palette.Model{}, modelEqual)
 	a.sel = ui.NewSignal("")
-	return &settingsUI{
-		a:                a,
-		cards:            cards,
-		cardsSig:         ui.NewSignalFunc(cards, nil),
-		groups:           ui.NewSignalFunc([]string(nil), nil),
-		groupVisible:     map[string]*ui.Signal[bool]{},
-		ungroupedVisible: ui.NewSignal(true),
-		route:            ui.NewSignal("all"),
-		selCmd:           ui.NewSignal(""),
-		listQ:            ui.NewSignal(""),
-		rev:              ui.NewSignal(0),
-	}
+	return newSettingsUI(a, library.AllRoute())
 }
 
 func commandIDs(cmds []config.Command) []string {

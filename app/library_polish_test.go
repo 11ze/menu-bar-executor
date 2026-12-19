@@ -7,6 +7,7 @@ import (
 
 	"menubar-executor/internal/config"
 	"menubar-executor/internal/history"
+	"menubar-executor/internal/library"
 )
 
 // 命令库列表搜索使用原生 ui.SearchField：支持动态占位，且有内容时由框架提供 Clear 按钮，
@@ -20,10 +21,11 @@ func TestLibrarySearchUsesNativeSearchField(t *testing.T) {
 	cards := []*commandCard{newCard(&cmds[0])}
 	su := &settingsUI{
 		a:        a,
+		state:    library.New(config.Settings{Commands: cmds, GroupOrder: []string{dev}}),
 		cards:    cards,
 		cardsSig: ui.NewSignalFunc(cards, nil),
 		groups:   ui.NewSignalFunc([]string{dev}, nil),
-		route:    ui.NewSignal("all"),
+		route:    ui.NewSignal(library.AllRoute()),
 		selCmd:   ui.NewSignal("C1"),
 		listQ:    ui.NewSignal("git"),
 		rev:      ui.NewSignal(0),
@@ -54,13 +56,8 @@ func TestLibrarySearchUsesNativeSearchField(t *testing.T) {
 // 侧栏导航使用线性 SVG 图标，不再混用旧版 Unicode 字符图标。
 func TestLibrarySidebarUsesSvgIconsNotUnicodeGlyphs(t *testing.T) {
 	a := newTestApp(t)
-	su := &settingsUI{
-		a:                a,
-		route:            ui.NewSignal("all"),
-		groups:           ui.NewSignalFunc([]string{"Git"}, nil),
-		groupVisible:     map[string]*ui.Signal[bool]{"Git": ui.NewSignal(true)},
-		ungroupedVisible: ui.NewSignal(true),
-	}
+	seedTestSettings(a, config.Settings{GroupOrder: []string{"Git"}})
+	su := newSettingsUI(a, library.AllRoute())
 
 	tt := ui.NewTester(func() { su.sidebarLib() }, 240, 560)
 	defer tt.Close()
@@ -80,12 +77,11 @@ func TestLibrarySidebarUsesSvgIconsNotUnicodeGlyphs(t *testing.T) {
 
 // 历史详情有输出时提供「复制输出」按钮并写入剪贴板；无输出时不显示。
 func TestHistoryDetailCopyOutput(t *testing.T) {
+	a := newTestApp(t)
 	var copied string
-	origCopy := copyToClipboard
-	copyToClipboard = func(text string) { copied = text }
-	t.Cleanup(func() { copyToClipboard = origCopy })
+	a.sys.copyToClipboard = func(text string) { copied = text }
 
-	su := &settingsUI{a: newTestApp(t)}
+	su := &settingsUI{a: a}
 	rec := history.Record{
 		ID:          "H1",
 		CommandName: "查看改动",
@@ -126,18 +122,11 @@ func TestHistoryDetailCopyOutput(t *testing.T) {
 func TestLibrarySidebarGroupHasVisibleEditMenuButton(t *testing.T) {
 	a := newTestApp(t)
 	git := "Git"
-	a.settings = config.Settings{
+	seedTestSettings(a, config.Settings{
 		Commands:   []config.Command{{ID: "C1", Name: "查看改动", Command: "git status", Group: &git}},
 		GroupOrder: []string{git},
-	}
-	su := &settingsUI{
-		a:                a,
-		route:            ui.NewSignal("all"),
-		groups:           ui.NewSignalFunc([]string{git}, nil),
-		groupVisible:     map[string]*ui.Signal[bool]{git: ui.NewSignal(true)},
-		ungroupedVisible: ui.NewSignal(true),
-		rev:              ui.NewSignal(0),
-	}
+	})
+	su := newSettingsUI(a, library.AllRoute())
 
 	tt := ui.NewTester(func() { su.sidebarLib() }, 240, 560)
 	defer tt.Close()
@@ -153,8 +142,8 @@ func TestLibrarySidebarGroupHasVisibleEditMenuButton(t *testing.T) {
 			t.Errorf("点击分组编辑按钮后菜单缺少 %q, texts=%v", item, tt.Texts())
 		}
 	}
-	if got := su.route.Get(); got != "all" {
-		t.Errorf("点击 ⋯ 编辑按钮不该顺带切走当前路由: got=%q want=all", got)
+	if got := su.route.Get(); got != library.AllRoute() {
+		t.Errorf("点击 ⋯ 编辑按钮不该顺带切走当前路由: got=%+v want=all", got)
 	}
 }
 

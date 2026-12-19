@@ -6,14 +6,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"menubar-executor/internal/palette"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"menubar-executor/internal/config"
 	"menubar-executor/internal/history"
+	"menubar-executor/internal/library"
 )
 
 // 原生红绿灯的几何：位置写进 WindowOptions（settings_window.go），头部的
@@ -89,34 +90,9 @@ var (
 	libSetWidth = style.Of(style.Width(160))
 )
 
-// routeForSection / sectionForRoute 是同一份分区映射的两个方向，
-// 打开命令库与侧栏切路由都走这里，避免两处 switch 各写一遍。
-func routeForSection(section string) string {
-	switch section {
-	case "history":
-		return "history"
-	case "settings":
-		return "settings"
-	}
-	return "all"
-}
-
-func sectionForRoute(route string) string {
-	switch route {
-	case "history":
-		return "history"
-	case "settings":
-		return "settings"
-	}
-	return "commands"
-}
-
-// goRoute 切分区，并同步 section 供旧快捷键逻辑使用。
-func (su *settingsUI) goRoute(r string) {
+func (su *settingsUI) goRoute(r library.Route) {
 	su.route.Set(r)
-	section := sectionForRoute(r)
-	su.section.Set(section)
-	if section == "history" {
+	if r.Kind == library.RouteHistory {
 		su.refreshHistory()
 	}
 }
@@ -136,12 +112,9 @@ func (su *settingsUI) body() {
 		ui.Row().Style(style.Of(style.Direction(style.Horizontal), style.Grow(1), style.Height(0))).Children(func() {
 			su.sidebarLib()
 			ui.Box().Style(libContent).Children(func() {
-				ui.Show(func() bool {
-					r := su.route.Get()
-					return r != "history" && r != "settings"
-				}, func() { su.commandsRoute() })
-				ui.Show(func() bool { return su.route.Get() == "history" }, func() { su.historyRoute() })
-				ui.Show(func() bool { return su.route.Get() == "settings" }, func() { su.settingsRoute() })
+				ui.Show(func() bool { return su.route.Get().IsCommands() }, func() { su.commandsRoute() })
+				ui.Show(func() bool { return su.route.Get().Kind == library.RouteHistory }, func() { su.historyRoute() })
+				ui.Show(func() bool { return su.route.Get().Kind == library.RouteSettings }, func() { su.settingsRoute() })
 			})
 		})
 	})
@@ -203,58 +176,35 @@ func (su *settingsUI) newGroupSheet() {
 	})
 }
 
-func (su *settingsUI) commitGroup(name string) {
-	if name == "" {
-		return
-	}
-	for _, g := range su.a.settings.GroupOrder {
-		if g == name {
-			su.goRoute("group:" + name)
-			return
-		}
-	}
-	su.a.settings.GroupOrder = append(su.a.settings.GroupOrder, name)
-	if err := su.a.saveSettings(su.a.settings); err != nil {
-		notifyFail("保存失败", err.Error())
-		return
-	}
-	su.syncGroups()
-	notify("已新建分组 " + name)
-	su.goRoute("group:" + name)
-}
-
 func (su *settingsUI) shortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
-		if su.section.Get() == "commands" {
+		if su.route.Get().IsCommands() {
 			su.saveSelectedCard()
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
-		if su.section.Get() == "commands" {
+		if su.route.Get().IsCommands() {
 			su.addCommand()
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyO, func() { su.importSettings() })
-	ui.Shortcut(ui.Cmd, ui.KeyU, checkForUpdates)
-	ui.Shortcut(ui.Cmd, ui.KeyH, func() { su.goRoute("history") })
+	ui.Shortcut(ui.Cmd, ui.KeyU, func() { su.a.sys.checkForUpdates() })
+	ui.Shortcut(ui.Cmd, ui.KeyH, func() { su.goRoute(library.HistoryRoute()) })
 	// 旧版有应用菜单，⌘Q 系统级可用；新版没有菜单栏，命令库窗口有焦点时补上。
 	ui.Shortcut(ui.Cmd, ui.KeyQ, mygo.App.Quit)
 	ui.Shortcut(0, ui.KeyEscape, func() {
-		if su.section.Get() == "history" || su.section.Get() == "settings" {
-			su.goRoute("all")
+		if !su.route.Get().IsCommands() {
+			su.goRoute(library.AllRoute())
 			return
 		}
 		su.requestClose()
 	})
 }
 
-// requestClose 关闭前按需保存；旧版语义：有改动先问。
-// 确认框走原生 NSAlert sheet（Parent = 命令库窗口），与旧版
-// LibraryWindowController.windowShouldClose 的 runModal 一致。
 func (su *settingsUI) requestClose() {
 	log.Printf("关闭命令库 dirty=%v", su.dirty())
 	if su.dirty() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		res, err := su.a.sys.showMessage(mygo.MessageOptions{
 			Parent:             su.win,
 			Type:               mygo.MessageWarning,
 			Title:              "放弃未保存的更改？",
@@ -364,7 +314,7 @@ func (su *settingsUI) runBtn(running func() bool, fn func()) {
 // 原生 macOS 全高侧栏分栏视觉，不再在设置/列表上方切出一条突兀的透明横带。
 func (su *settingsUI) headerBar() {
 	sideBg := vibrancyBg(ui.Current(), colSideGlass, colSideSurface)
-	isSettings := func() bool { return su.route != nil && su.route.Get() == "settings" }
+	isSettings := func() bool { return su.route != nil && su.route.Get().Kind == library.RouteSettings }
 	ui.Row().Style(libHeader).DragWindow().Children(func() {
 		ui.Row().Style(libHeaderSide, sideBg).DragWindow().Children(func() {
 			ui.Text("MenuBarExecutor").Style(style.Of(libTitle, style.Padding(0, 0, 0, 0)))
@@ -394,12 +344,12 @@ func (su *settingsUI) sidebarLib() {
 			return style.Of()
 		})
 	}
-	nav := func(key string, icon *ui.SVG, label string, count func() int) {
+	nav := func(target library.Route, icon *ui.SVG, label string, count func() int) {
 		h := ui.NewSignal(false)
-		active := func() bool { return su.route.Get() == key }
+		active := func() bool { return su.route.Get() == target }
 		ui.Row().Style(libNavRow, rowBg(active, h)).
 			OnHover(func(in bool) { h.Set(in) }).
-			OnClick(func() { su.goRoute(key) }).
+			OnClick(func() { su.goRoute(target) }).
 			Children(func() {
 				ui.Icon(icon).Style(style.Dynamic(func() style.Attr {
 					if active() {
@@ -429,7 +379,7 @@ func (su *settingsUI) sidebarLib() {
 	ui.Column().Style(libSide, sideBg).Children(func() {
 		ui.ScrollView().Style(style.Of(style.Grow(1), style.Height(0))).Children(func() {
 			ui.Column().Style(libSideScroll).Children(func() {
-				nav("all", iconTerminal, "全部命令", su.dirtyCount)
+				nav(library.AllRoute(), iconTerminal, "全部命令", su.dirtyCount)
 
 				ui.Row().Style(style.Of(style.Direction(style.Horizontal), style.Padding(18, 10, 6, 10), style.Align(style.Center), style.Gap(6))).Children(func() {
 					ui.Text("分组").Style(style.Of(style.FontSize(11.5), style.FontWeight(600), style.TextColor(colMuted), style.Grow(1)))
@@ -446,7 +396,7 @@ func (su *settingsUI) sidebarLib() {
 				ui.For(su.groups, func(name string) string { return name }, func(name string) {
 					h := ui.NewSignal(false)
 					moreOpen := ui.NewSignal(false)
-					active := func() bool { return su.route.Get() == "group:"+name }
+					active := func() bool { return su.route.Get() == library.GroupRoute(name) }
 					vis := su.groupVisible[name]
 					buildGroupMenu := func(m *ui.Menu) {
 						m.Item("重命名分组…").OnClick(func() {
@@ -465,7 +415,7 @@ func (su *settingsUI) sidebarLib() {
 					}
 					row := ui.Row().Style(libNavGroup, rowBg(active, h)).
 						OnHover(func(in bool) { h.Set(in) }).
-						OnClick(func() { su.goRoute("group:" + name) }).
+						OnClick(func() { su.goRoute(library.GroupRoute(name)) }).
 						Drag("g:" + name).
 						OnDrop(func(v string, _ ui.Point) {
 							if id, ok := dragCommandID(v); ok {
@@ -521,10 +471,10 @@ func (su *settingsUI) sidebarLib() {
 				ui.Show(func() bool { return len(su.groups.Get()) > 0 }, func() {
 					vis := su.ungroupedVisible
 					h := ui.NewSignal(false)
-					active := func() bool { return su.route.Get() == "ungrouped" }
+					active := func() bool { return su.route.Get() == library.UngroupedRoute() }
 					ui.Row().Style(libNavGroup, rowBg(active, h)).
 						OnHover(func(in bool) { h.Set(in) }).
-						OnClick(func() { su.goRoute("ungrouped") }).
+						OnClick(func() { su.goRoute(library.UngroupedRoute()) }).
 						OnDrop(func(v string, _ ui.Point) {
 							if id, ok := dragCommandID(v); ok {
 								su.moveCommandToGroup(id, "")
@@ -548,70 +498,31 @@ func (su *settingsUI) sidebarLib() {
 			ui.Divider()
 		})
 		ui.Column().Style(style.Of(style.Padding(10, 10, 10, 10), style.Gap(2))).Children(func() {
-			nav("history", iconClock, "执行历史", nil)
-			nav("settings", iconSliders, "设置", nil)
+			nav(library.HistoryRoute(), iconClock, "执行历史", nil)
+			nav(library.SettingsRoute(), iconSliders, "设置", nil)
 		})
 	})
 }
 
-// listScope 把当前路由翻成搜索范围：scope 是范围名，scoped 表示范围比「全部命令」窄。
-func (su *settingsUI) listScope() (scope string, scoped bool) {
-	switch route := su.route.Get(); {
-	case strings.HasPrefix(route, "group:"):
-		return strings.TrimPrefix(route, "group:"), true
-	case route == "ungrouped":
-		return "未分组", true
-	}
-	return "全部命令", false
-}
-
 func (su *settingsUI) visibleCards() []*commandCard {
-	q := strings.ToLower(strings.TrimSpace(su.listQ.Get()))
+	q := su.listQ.Get()
 	route := su.route.Get()
-	scope, scoped := su.listScope()
 	cards := su.cardsSig.Get()
 	out := make([]*commandCard, 0, len(cards))
 	for _, c := range cards {
-		g := strings.TrimSpace(c.group.Get())
-		// 搜索跟着当前路由走：全部命令=在全部命令里搜，分组=只在这个分组里搜，
-		// 未分组=只在未分组的命令里搜。在分组里搜出别的分组的命令，容易改错对象。
-		if scoped {
-			if strings.HasPrefix(route, "group:") && g != scope {
-				continue
-			}
-			if route == "ungrouped" && g != "" {
-				continue
-			}
+		if route.MatchesFields(c.name.Get(), c.command.Get(), c.group.Get(), q) {
+			out = append(out, c)
 		}
-		if q != "" &&
-			!strings.Contains(strings.ToLower(c.name.Get()), q) &&
-			!strings.Contains(strings.ToLower(c.command.Get()), q) &&
-			!(scoped == false && strings.Contains(strings.ToLower(g), q)) {
-			continue
-		}
-		out = append(out, c)
 	}
 	return out
 }
 
 func (su *settingsUI) listTitle() string {
-	scope, scoped := su.listScope()
-	switch {
-	case su.listQ.Get() != "" && scoped:
-		return "「" + scope + "」搜索结果"
-	case su.listQ.Get() != "":
-		return "搜索结果"
-	}
-	return scope
+	return su.route.Get().ListTitle(su.listQ.Get())
 }
 
-// listPlaceholder 让搜索框自己说明搜哪一层，避免以为还在搜全部命令。
 func (su *settingsUI) listPlaceholder() string {
-	scope, scoped := su.listScope()
-	if !scoped {
-		return "搜索全部命令"
-	}
-	return "在「" + scope + "」中搜索"
+	return su.route.Get().ListPlaceholder()
 }
 
 func (su *settingsUI) commandsRoute() {
@@ -829,7 +740,7 @@ func (su *settingsUI) settingsRoute() {
 								acc := su.shortcutKey.Peek().Accelerator()
 								if err := su.a.applyShortcut(acc); err != nil {
 									notifyFail("快捷键不可用", err.Error())
-									su.shortcutKey.Set(parseAccelerator(su.a.shortcut))
+									su.shortcutKey.Set(parseAccelerator(su.a.shortcuts.intent))
 									return
 								}
 								notify("快捷键: " + shortcutLabel(acc))
@@ -856,7 +767,7 @@ func (su *settingsUI) settingsRoute() {
 						ui.Switch(su.autoDownload, "").OnChange(func() { su.setAutoDownloadPref() })
 					})
 					row("检查更新", "打开更新窗口", func() {
-						su.plainBtn("检查更新", checkForUpdates)
+						su.plainBtn("检查更新", func() { su.a.sys.checkForUpdates() })
 					})
 				})
 				su.setSection("配置文件", func(row func(title, hint string, control func())) {
@@ -908,7 +819,7 @@ func (su *settingsUI) historyRoute() {
 	recs := func() []history.Record { return su.records.Get() }
 	hint := "最近 100 条 · 自动执行不计入"
 	clear := func() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		res, err := su.a.sys.showMessage(mygo.MessageOptions{
 			Parent:             su.win,
 			Type:               mygo.MessageWarning,
 			Title:              "确认清空",
@@ -942,7 +853,7 @@ func (su *settingsUI) historyRoute() {
 				})
 			})
 			ui.Box().Style(style.Of(style.Grow(1), style.Height(0))).Children(func() {
-				items := ui.NewMemoFunc(recs, recordsEqual)
+				items := ui.NewMemoFunc(recs, slices.Equal)
 				ui.List(items, func(r history.Record) string { return r.ID }, func(r history.Record, row ui.ListRow) {
 					su.histRow(r, row)
 				}).Select(su.histSel).
@@ -1040,7 +951,7 @@ func (su *settingsUI) histDetailFor(rec history.Record) {
 					su.plainBtn("查看命令", func() { su.revealCommand(id) })
 				}
 				su.primaryBtn("重新执行", func() {
-					su.a.execute(commandForRecord(rec))
+					su.a.run(commandForRecord(rec), true)
 				})
 			})
 			ui.Text("命令").Style(style.Of(style.FontSize(10.5), style.FontWeight(600), style.TextColor(colMuted), style.Padding(16, 0, 6, 0)))
@@ -1053,7 +964,7 @@ func (su *settingsUI) histDetailFor(rec history.Record) {
 				ui.Text("输出").Style(style.Of(style.FontSize(10.5), style.FontWeight(600), style.TextColor(colMuted), style.Grow(1)))
 				if strings.TrimSpace(rec.Output) != "" {
 					su.smallBtn("复制输出", func() {
-						copyToClipboard(rec.Output)
+						su.a.sys.copyToClipboard(rec.Output)
 						notify("已复制输出")
 					})
 				}
@@ -1085,9 +996,8 @@ func commandForRecord(rec history.Record) *config.Command {
 	return cmd
 }
 
-// findCommandForRecord 历史记录只存名称/原文，按两者精确匹配找回命令。
 func (su *settingsUI) findCommandForRecord(rec history.Record) (string, bool) {
-	for _, c := range su.a.settings.Commands {
+	for _, c := range su.a.store.Current().Commands {
 		if c.Name == rec.CommandName && c.Command == rec.CommandText {
 			return c.ID, true
 		}
@@ -1095,15 +1005,13 @@ func (su *settingsUI) findCommandForRecord(rec history.Record) (string, bool) {
 	return "", false
 }
 
-// revealCommand 从历史详情跳到命令库并选中对应命令（旧版「来源」跳转）。
 func (su *settingsUI) revealCommand(id string) {
-	su.goRoute("all")
+	su.goRoute(library.AllRoute())
 	if indexOfCommand(su.cards, id) >= 0 {
 		su.selectCommand(id)
 	}
 }
 
-// indexOfCommand 按命令 ID 找卡片下标，供重建后保持选中。
 func indexOfCommand(cards []*commandCard, id string) int {
 	if id == "" {
 		return -1
@@ -1116,18 +1024,15 @@ func indexOfCommand(cards []*commandCard, id string) int {
 	return -1
 }
 
-// resetCards 用已保存配置回填卡片，保留窗口与选中。
 func (su *settingsUI) resetCards() {
-	su.markSaved()
+	su.resetFromStore()
 	su.build()
 }
 
-// selectCommand 选中命令；列表按 ID 记录选中，无需再同步下标。
 func (su *settingsUI) selectCommand(id string) {
 	su.selCmd.Set(id)
 }
 
-// renameGroupSheet 分组重命名：原生 sheet + 原生输入框，预填当前名称。
 func (su *settingsUI) renameGroupSheet(oldName string) {
 	name := ui.NewSignal(oldName)
 	su.openSheet("重命名分组", 340, 148, func(close func()) {
@@ -1145,214 +1050,26 @@ func (su *settingsUI) renameGroupSheet(oldName string) {
 	})
 }
 
-func (su *settingsUI) renameGroup(oldName, newName string) {
-	if newName == "" || newName == oldName {
-		return
-	}
-	for _, g := range su.a.settings.GroupOrder {
-		if g == newName {
-			// 重名是输入不合法，不是系统故障：4 秒提示够用，
-			// 不该留一条要手动关的红条。
-			notify("分组已存在：" + newName)
-			return
-		}
-	}
-	for i, g := range su.a.settings.GroupOrder {
-		if g == oldName {
-			su.a.settings.GroupOrder[i] = newName
-		}
-	}
-	for i, g := range su.a.settings.HiddenGroups {
-		if g == oldName {
-			su.a.settings.HiddenGroups[i] = newName
-		}
-	}
-	renameGroupIn(su.a.settings.Commands, oldName, newName)
-	renameGroupIn(su.savedCmds, oldName, newName)
-	su.saveCurrent()
-	su.remapCardGroups(oldName, newName)
-	su.syncGroups()
-	su.refreshDirty()
-	su.goRoute("group:" + newName)
-	notify("已重命名为 " + newName)
+func formatExecutedAt(v string) string {
+	return formatExecutedAtAt(v, time.Now())
 }
 
-func (su *settingsUI) deleteGroup(name string) {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:             su.win,
-		Type:               mygo.MessageWarning,
-		Title:              "删除分组？",
-		Message:            "删除「" + name + "」后，组内命令会移到未分组。此操作不可撤销。",
-		Buttons:            []string{"删除分组", "取消"},
-		DefaultButton:      0,
-		CancelButton:       1,
-		DestructiveButtons: []int{0},
-	})
-	if err != nil || res.Button != 0 {
-		return
+func formatExecutedAtAt(v string, now time.Time) string {
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return v
 	}
-	order := make([]string, 0, len(su.a.settings.GroupOrder))
-	for _, g := range su.a.settings.GroupOrder {
-		if g != name {
-			order = append(order, g)
-		}
+	t, now = t.Local(), now.Local()
+	y, m, d := t.Date()
+	ny, nm, nd := now.Date()
+	if y == ny && m == nm && d == nd {
+		return "今天 " + t.Format("15:04:05")
 	}
-	su.a.settings.GroupOrder = order
-	su.a.settings.HiddenGroups = palette.PruneHiddenGroups(su.a.settings.HiddenGroups, su.a.settings.Commands, order)
-	renameGroupIn(su.a.settings.Commands, name, "")
-	renameGroupIn(su.savedCmds, name, "")
-	su.saveCurrent()
-	su.remapCardGroups(name, "")
-	su.syncGroups()
-	su.refreshDirty()
-	su.goRoute("all")
-	notify("已删除分组 " + name)
-}
-
-// moveGroupBefore 把拖拽的分组移动到目标分组之前（拖拽排序）。
-func (su *settingsUI) moveGroupBefore(drag, target string) {
-	order := palette.MoveGroupBefore(su.a.settings.GroupOrder, su.a.settings.Commands, drag, target)
-	if slices.Equal(order, su.a.settings.GroupOrder) {
-		return
+	if yy, ym, yd := now.AddDate(0, 0, -1).Date(); y == yy && m == ym && d == yd {
+		return "昨天 " + t.Format("15:04:05")
 	}
-	su.a.settings.GroupOrder = order
-	su.saveCurrent()
-	su.syncGroups()
-	su.a.rebuild()
-}
-
-// moveCommandToGroup 把命令拖进分组（空字符串=未分组）。
-func (su *settingsUI) moveCommandToGroup(id, group string) {
-	idx := indexOfCommand(su.cards, id)
-	if idx < 0 || !su.setCommandGroup(su.cards[idx], group) {
-		return
+	if y == ny {
+		return t.Format("1月2日 15:04")
 	}
-	su.saveCurrent()
-	su.syncGroups()
-	su.refreshDirty()
-	su.a.rebuild()
-	notifyGroup(group)
-}
-
-// setCommandGroup 改一条命令的分组，只动这一处、不经过 apply：
-// 避免把别的未保存编辑悄悄提交或丢弃。分组没变返回 false，落盘交给调用方。
-func (su *settingsUI) setCommandGroup(c *commandCard, group string) bool {
-	if strings.TrimSpace(c.group.Peek()) == group {
-		return false
-	}
-	c.group.Set(group)
-	setGroupIn(su.a.settings.Commands, c.id, group)
-	setGroupIn(su.savedCmds, c.id, group)
-	return true
-}
-
-// groupPtr 把分组名变成 Command.Group 要的形式：空串等于不分组。
-func groupPtr(group string) *string {
-	if group == "" {
-		return nil
-	}
-	g := group
-	return &g
-}
-
-// renameGroupIn 把 cmds 里属于 oldName 的分组改到 newName（空串＝移到未分组）。
-func renameGroupIn(cmds []config.Command, oldName, newName string) {
-	for i := range cmds {
-		if p := cmds[i].Group; p != nil && strings.TrimSpace(*p) == oldName {
-			cmds[i].Group = groupPtr(newName)
-		}
-	}
-}
-
-// setGroupIn 改 cmds 里某条命令的分组。工作副本和磁盘快照都要改：换组是即时落盘的
-// 结构动作，落盘只带磁盘真相。
-func setGroupIn(cmds []config.Command, id, group string) {
-	for i := range cmds {
-		if cmds[i].ID == id {
-			cmds[i].Group = groupPtr(group)
-			return
-		}
-	}
-}
-
-// moveCommandTo 把命令拖到目标命令的位置：落点在目标行下半区就排在它后面。
-// 顺序本身是数据，拖完就落盘，不必再点「保存更改」。落点跨分组时连带把命令
-// 并进目标所在的分组：面板先按分组、再按组内顺序排，只改全局顺序的话它在
-// 面板上不会动，看起来还是「拖了没反应」。
-func (su *settingsUI) moveCommandTo(drag, target string, after bool) {
-	cards := su.cardsSig.Peek()
-	from, to := indexOfCommand(cards, drag), indexOfCommand(cards, target)
-	if from < 0 || to < 0 || from == to {
-		return
-	}
-	group := strings.TrimSpace(cards[to].group.Peek())
-	if after {
-		to++
-	}
-	groupChanged := su.setCommandGroup(cards[from], group)
-	su.applyCommandOrder(ui.MoveItems(cards, []int{from}, to))
-	if !groupChanged {
-		return
-	}
-	su.syncGroups()
-	su.refreshDirty()
-	notifyGroup(group)
-}
-
-func notifyGroup(group string) {
-	if group == "" {
-		notify("已移动到未分组")
-		return
-	}
-	notify("已移动到 " + group)
-}
-
-// dragCommandID 解析拖拽值里的命令 ID：列表行和侧栏分组行共用 "c:<id>" 这个通道。
-func dragCommandID(v string) (string, bool) {
-	return strings.CutPrefix(v, "c:")
-}
-
-// applyCommandOrder 用新顺序重排卡片与 settings.Commands 并落盘。
-// 卡片字段可能是还没保存的编辑，所以只搬 settings 里现有的条目，不经过 apply。
-func (su *settingsUI) applyCommandOrder(cards []*commandCard) {
-	byID := make(map[string]config.Command, len(su.a.settings.Commands))
-	for _, c := range su.a.settings.Commands {
-		byID[c.ID] = c
-	}
-	cmds := make([]config.Command, 0, len(cards))
-	for _, c := range cards {
-		cmd, ok := byID[c.id]
-		if !ok {
-			return
-		}
-		cmds = append(cmds, cmd)
-	}
-	su.a.settings.Commands = cmds
-	su.savedCmds = orderLike(cmds, su.savedCmds)
-	su.cards = cards
-	su.cardsSig.Set(cards)
-	su.saveCurrent()
-	su.a.rebuild()
-}
-
-// orderLike 按 order 的 ID 顺序重排 cmds，order 里没有的条目按原顺序补在末尾。
-func orderLike(order, cmds []config.Command) []config.Command {
-	byID := make(map[string]config.Command, len(cmds))
-	for _, c := range cmds {
-		byID[c.ID] = c
-	}
-	out := make([]config.Command, 0, len(cmds))
-	for _, o := range order {
-		if c, ok := byID[o.ID]; ok {
-			out = append(out, c)
-			delete(byID, o.ID)
-		}
-	}
-	for _, c := range cmds {
-		if _, ok := byID[c.ID]; ok {
-			out = append(out, c)
-			delete(byID, c.ID)
-		}
-	}
-	return out
+	return t.Format("2006年1月2日 15:04")
 }

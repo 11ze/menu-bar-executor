@@ -31,7 +31,7 @@ func panelScrollApp(t *testing.T, n int) *app {
 		})
 	}
 	cmds = append(cmds, config.Command{ID: "Z", Name: "zebra", Command: "true", Group: &work})
-	a.settings = config.Settings{Commands: cmds, GroupOrder: []string{git, work}}
+	seedTestSettings(a, config.Settings{Commands: cmds, GroupOrder: []string{git, work}})
 	a.query = ui.NewSignal("")
 	a.model = ui.NewSignalFunc(palette.Model{}, modelEqual)
 	a.sel = ui.NewSignal("")

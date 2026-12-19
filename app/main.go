@@ -6,12 +6,10 @@ package main
 
 import (
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"log"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,12 +19,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"menubar-executor/internal/config"
 	"menubar-executor/internal/history"
-	"menubar-executor/internal/inputsource"
+	"menubar-executor/internal/library"
 	"menubar-executor/internal/palette"
 	"menubar-executor/internal/runner"
 	"menubar-executor/internal/search"
@@ -44,8 +41,9 @@ const (
 	maxHeight   = 1000
 
 	// 与旧版 ProcessRunner 的默认值一致。
-	appName     = "MenuBarExecutor"
-	oldBundleID = "com.cai.menu-bar-executor"
+	appName                 = "MenuBarExecutor"
+	oldBundleID             = "com.cai.menu-bar-executor"
+	inputSourceRestoreDelay = 120 * time.Millisecond
 )
 
 // statusPillTheme 收束状态药丸的四件结伴样式，避免在成功/失败分支里重复切换。
@@ -60,11 +58,6 @@ func pillThemeFor(failed bool) statusPillTheme {
 	return statusPillThemeOk
 }
 
-// copyToClipboard 抽成包级变量，便于测试拦截自动执行状态药丸的复制行为。
-var copyToClipboard = func(text string) {
-	_ = mygo.Clipboard.Write(transfer.TextData(text))
-}
-
 type autoState struct {
 	Loading bool
 	Text    string // 行内显示的截断文本
@@ -73,24 +66,19 @@ type autoState struct {
 }
 
 type app struct {
-	panel *mygo.Window
-	tray  *mygo.Tray
-	// shortcut 是用户想用的呼出键（意图），registered 是实际注册成功的键；
-	// 录制期间 registered 会被清空，两者短暂不一致。
-	shortcut   string
-	registered string
-	quitting   atomic.Bool
-	tabToList  bool
+	panel     panelWindow
+	tray      *mygo.Tray
+	sys       sysDeps
+	shortcuts *shortcutManager
+	quitting  atomic.Bool
+	tabToList bool
 
 	settingsPath        string
 	historyPath         string
-	shortcutPath        string
 	windowStates        *windowStates
 	panelHeight         int
 	panelAutoHeight     bool
-	settings            config.Settings
-	settingsMod         atomic.Int64 // settings.json 的 mtime（UnixNano）；后台 goroutine 也要读
-	settingsErr         error
+	store               *config.Store
 	settingsUI          *settingsUI
 	previousInputSource string
 	history             *history.Store
@@ -100,6 +88,7 @@ type app struct {
 	sel     *ui.Signal[string]
 	auto    *ui.Signal[map[string]autoState]
 	handles map[string]*runner.Handle
+	autoGen uint64
 
 	// rebuiltQuery 是上次 rebuild 时用的查询。列表会按「原来顶部那一项」保持
 	// 滚动位置，所以结果集变了要判断是不是用户改了查询：只有查询变了才回到
@@ -119,17 +108,20 @@ func main() {
 	}
 	// 自更新交给 updater 插件：检查、下载、替换、重启都在它里面。
 	mygo.Use(updater.Plugin)
-	a := &app{
-		query:   ui.NewSignal(""),
-		model:   ui.NewSignalFunc(palette.Model{}, modelEqual),
-		sel:     ui.NewSignal(""),
-		auto:    ui.NewSignalFunc(map[string]autoState{}, maps.Equal),
-		handles: map[string]*runner.Handle{},
-	}
 	dir := configDir()
-	a.settingsPath = filepath.Join(dir, "settings.json")
-	a.historyPath = filepath.Join(dir, "history.json")
-	a.shortcutPath = shortcutPathFor(a.settingsPath)
+	settingsPath := filepath.Join(dir, "settings.json")
+	a := &app{
+		sys:          defaultSysDeps(),
+		shortcuts:    newShortcutManager(shortcutPathFor(settingsPath)),
+		settingsPath: settingsPath,
+		historyPath:  filepath.Join(dir, "history.json"),
+		store:        config.NewStore(settingsPath, config.DefaultSettings()),
+		query:        ui.NewSignal(""),
+		model:        ui.NewSignalFunc(palette.Model{}, modelEqual),
+		sel:          ui.NewSignal(""),
+		auto:         ui.NewSignalFunc(map[string]autoState{}, maps.Equal),
+		handles:      map[string]*runner.Handle{},
+	}
 	// 窗口几何也放配置目录：面板隐藏时就能落盘，MBE_CONFIG_DIR 一并隔离。
 	// 必须在第一个带 StateKey 的窗口创建之前设好，框架只在首建时读一次。
 	a.windowStates = newWindowStates(filepath.Join(dir, "window-state.json"))
@@ -138,14 +130,13 @@ func main() {
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
-		// 便于脚本/自动化：--settings / --history 直接打开命令库对应分区。
 		for _, arg := range args {
 			switch arg {
 			case "--settings":
-				a.openSettingsSection("commands")
+				a.openSettingsRoute(library.AllRoute())
 				return
 			case "--history":
-				a.openSettingsSection("history")
+				a.openSettingsRoute(library.HistoryRoute())
 				return
 			case "--toggle":
 				a.toggle()
@@ -195,8 +186,8 @@ func (a *app) ready() {
 	// 按内容自适应高度的依据是旧的 paletteResized：拖过尺寸的用户不能被
 	// fitPanelHeight 把高度改回去，没拖过的用户则继续跟着内容长。
 	a.panelHeight = panelHeight
-	a.panelAutoHeight = !a.settings.PaletteResized
-	a.panel = mygo.NewWindow(mygo.WindowOptions{
+	a.panelAutoHeight = !a.store.Current().PaletteResized
+	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:        appName,
 		Panel:        true,
 		Hidden:       true,
@@ -204,39 +195,33 @@ func (a *app) ready() {
 		Vibrancy:     mygo.VibrancyGlass,
 		VibrancyTint: "light-dark(rgba(250, 251, 253, 0.52), rgba(24, 26, 33, 0.56))",
 		CornerRadius: 16,
-		// StateKey 让 mygo 记住面板的位置和用户拖出来的尺寸：移动/改尺寸静置
-		// 300ms 后捕获，窗口关闭与应用退出时写进 window-state.json；屏幕换了
-		// 或位置已不可见时按屏幕工作区适配或回退居中。下面这些尺寸只是首次
-		// 启动（没有记录）时的默认值。
-		StateKey:  paletteStateKey,
-		Width:     panelWidth,
-		Height:    a.panelHeight,
-		MinWidth:  minWidth,
-		MinHeight: minHeight,
-		MaxWidth:  maxWidth,
-		MaxHeight: maxHeight,
-		Content:   ui.View(a.view),
-		Opacity:   1,
+		StateKey:     paletteStateKey,
+		Width:        panelWidth,
+		Height:       a.panelHeight,
+		MinWidth:     minWidth,
+		MinHeight:    minHeight,
+		MaxWidth:     maxWidth,
+		MaxHeight:    maxHeight,
+		Content:      ui.View(a.view),
+		Opacity:      1,
 	})
-	a.panel.OnClose(func(e *mygo.CloseEvent) {
+	win.OnClose(func(e *mygo.CloseEvent) {
 		if a.quitting.Load() {
 			return
 		}
 		e.PreventDefault()
 		a.hide()
 	})
-	a.panel.OnBlur(func() { a.hide() })
-	// 用户拖过窗口边缘后，停止按内容自适应，多出来的高度留给列表；尺寸本身
-	// 由 StateKey 记在 window-state.json，这里只同步内存里的当前高度，并把
-	// 「拖过尺寸」这一位落盘——不落盘的话下次启动又会自适应回内容高度。
-	a.panel.OnResize(func() {
-		_, h := a.panel.Size()
+	win.OnBlur(func() { a.hide() })
+	win.OnResize(func() {
+		_, h := win.Size()
 		if h != a.panelHeight {
 			a.panelAutoHeight = false
 			a.panelHeight = h
 			a.setPanelResized(true)
 		}
 	})
+	a.panel = win
 
 	a.setUpTray()
 	a.registerShortcut()
@@ -252,15 +237,8 @@ func (a *app) ready() {
 }
 
 func (a *app) loadSettings() {
-	settings, err := config.LoadSettings(a.settingsPath)
-	if err != nil {
+	if err := a.store.Reload(); err != nil {
 		log.Printf("配置加载失败: %v", err)
-		settings = config.DefaultSettings()
-	}
-	a.settings = settings
-	a.settingsErr = err
-	if info, err := os.Stat(a.settingsPath); err == nil {
-		a.setSettingsMod(info.ModTime())
 	}
 }
 
@@ -279,12 +257,13 @@ func (a *app) rebuild() {
 	queryChanged := q != a.rebuiltQuery
 	a.rebuiltQuery = q
 
+	st := a.store.Current()
 	match := search.Prepare(q).Matches
 	visibility := palette.GroupVisibility{
-		HiddenGroups:  a.settings.HiddenGroups,
-		HideUngrouped: a.settings.HideUngrouped,
+		HiddenGroups:  st.HiddenGroups,
+		HideUngrouped: st.HideUngrouped,
 	}
-	m := palette.Derive(a.settings.Commands, match, a.settings.GroupOrder, visibility, 0)
+	m := palette.Derive(st.Commands, match, st.GroupOrder, visibility, 0)
 	a.model.Set(m)
 	a.sel.Set(selectedKey(m))
 	if queryChanged && a.list != nil {
@@ -515,7 +494,7 @@ func (a *app) view() {
 // emptyState 对应旧版三种空态：有搜索词 / 全部隐藏 / 还没有命令。
 func (a *app) emptyState() {
 	searching := strings.TrimSpace(a.query.Peek()) != ""
-	hasAny := len(a.settings.Commands) > 0
+	hasAny := len(a.store.Current().Commands) > 0
 	allHidden := !searching && hasAny
 	icon := iconTerminal
 	title, desc, action := "还没有命令", "添加一条常用命令，随时呼出执行。", "添加命令"
@@ -535,10 +514,7 @@ func (a *app) emptyState() {
 		case allHidden:
 			a.openCommandLibrary()
 		default:
-			a.openCommandLibrary()
-			if a.settingsUI != nil {
-				a.settingsUI.addCommand()
-			}
+			a.openAndAddCommand()
 		}
 	}
 	ui.Column().Style(emptyBox).Children(func() {
@@ -662,10 +638,10 @@ func (a *app) row(it palette.Item, r ui.ListRow, copiedID *ui.Signal[string]) {
 							if st.Full == "" {
 								return
 							}
-							copyToClipboard(st.Full)
+							a.sys.copyToClipboard(st.Full)
 							copiedID.Set(cmd.ID)
-							time.AfterFunc(1500*time.Millisecond, func() {
-								a.applyOnMain(func() {
+							a.sys.afterFunc(1500*time.Millisecond, func() {
+								a.onMain(func() {
 									if copiedID.Peek() == cmd.ID {
 										copiedID.Set("")
 									}
@@ -748,20 +724,19 @@ func (a *app) execute(cmd *config.Command) {
 	a.run(cmd, true)
 }
 
-// run 执行命令；userInitiated 决定是否落历史与通知（旧版 sideEffects 规则）。
-func (a *app) run(cmd *config.Command, userInitiated bool) {
-	timeout := runner.DefaultTimeout
-	var dir string
-	if cmd.WorkingDirectory != nil && strings.TrimSpace(*cmd.WorkingDirectory) != "" {
-		dir = *cmd.WorkingDirectory
-	}
-	runner.Run(runner.Command{
+func runnerCommandFor(cmd *config.Command) runner.Command {
+	return runner.Command{
 		Command:          cmd.Command,
-		WorkingDirectory: dir,
+		WorkingDirectory: strings.TrimSpace(deref(cmd.WorkingDirectory)),
 		DirectExecution:  cmd.DirectExecution,
-		Timeout:          timeout,
+		Timeout:          runner.DefaultTimeout,
 		MaxOutputBytes:   runner.DefaultMaxOutputBytes,
-	}, func(o runner.Outcome) {
+	}
+}
+
+func (a *app) run(cmd *config.Command, userInitiated bool) {
+	req := runnerCommandFor(cmd)
+	a.sys.runCommand(req, func(o runner.Outcome) {
 		var record history.Record
 		if userInitiated {
 			record = a.history.Add(history.Record{
@@ -770,7 +745,7 @@ func (a *app) run(cmd *config.Command, userInitiated bool) {
 				Success:          o.Success,
 				Output:           o.Output,
 				Failure:          o.Failure,
-				WorkingDirectory: dir,
+				WorkingDirectory: req.WorkingDirectory,
 				DirectExecution:  cmd.DirectExecution,
 			})
 		}
@@ -780,10 +755,7 @@ func (a *app) run(cmd *config.Command, userInitiated bool) {
 	})
 }
 
-func (a *app) notify(cmd *config.Command, o runner.Outcome, recordID string) {
-	if !mygo.NotificationsSupported() {
-		return
-	}
+func buildNotification(cmd *config.Command, o runner.Outcome, recordID string) mygo.NotificationOptions {
 	opts := mygo.NotificationOptions{
 		Title:    appName,
 		Subtitle: "命令: " + cmd.Name,
@@ -793,21 +765,25 @@ func (a *app) notify(cmd *config.Command, o runner.Outcome, recordID string) {
 		if out := strings.TrimSpace(o.Output); out != "" {
 			opts.Body = "输出: " + truncateRunes(out, 100)
 		}
-	} else {
-		errText := strings.TrimSpace(o.Failure)
-		if errText == "" {
-			errText = fmt.Sprintf("退出码 %d", o.ExitCode)
-		}
-		body := "错误: " + truncateRunes(errText, 100)
-		if out := strings.TrimSpace(o.Output); out != "" && out != errText {
-			body += "\n输出: " + truncateRunes(out, 100)
-		}
-		opts.Body = body
+		return opts
 	}
-	if opts.ID == "" {
-		opts.ID = fmt.Sprintf("exec-%d", time.Now().UnixNano())
+	errText := strings.TrimSpace(o.Failure)
+	if errText == "" {
+		errText = fmt.Sprintf("退出码 %d", o.ExitCode)
 	}
-	mygo.NewNotification(opts).Show()
+	body := "错误: " + truncateRunes(errText, 100)
+	if out := strings.TrimSpace(o.Output); out != "" && out != errText {
+		body += "\n输出: " + truncateRunes(out, 100)
+	}
+	opts.Body = body
+	return opts
+}
+
+func (a *app) notify(cmd *config.Command, o runner.Outcome, recordID string) {
+	if !mygo.NotificationsSupported() {
+		return
+	}
+	mygo.NewNotification(buildNotification(cmd, o, recordID)).Show()
 }
 
 // historyIDFromNotification 取执行通知里的历史记录 ID。
@@ -820,8 +796,8 @@ func historyIDFromNotification(id string) (string, bool) {
 	return recordID, true
 }
 
-// runAutoCommands 在面板打开后的下一轮 runloop 执行 autoExecute 命令（旧版行为）。
-func (a *app) runAutoCommands() {
+func (a *app) runAutoCommands(gen uint64) {
+	a.cancelAutoCommands()
 	items := a.model.Peek().Items
 	a.auto.Set(map[string]autoState{})
 	for _, it := range items {
@@ -833,22 +809,16 @@ func (a *app) runAutoCommands() {
 		next := maps.Clone(a.auto.Peek())
 		next[id] = autoState{Loading: true}
 		a.auto.Set(next)
-		handle := runner.Run(runner.Command{
-			Command:          cmd.Command,
-			WorkingDirectory: deref(cmd.WorkingDirectory),
-			DirectExecution:  cmd.DirectExecution,
-			Timeout:          runner.DefaultTimeout,
-			MaxOutputBytes:   runner.DefaultMaxOutputBytes,
-		}, func(o runner.Outcome) {
-			a.panel.Update(func() {
+		handle := a.sys.runCommand(runnerCommandFor(cmd), func(o runner.Outcome) {
+			a.onMain(func() {
+				if a.autoGen != gen {
+					return
+				}
 				current := a.auto.Peek()
 				if _, ok := current[id]; !ok {
 					return
 				}
-				next := map[string]autoState{}
-				for k, v := range current {
-					next[k] = v
-				}
+				next := maps.Clone(current)
 				next[id] = autoStateFor(o)
 				a.auto.Set(next)
 			})
@@ -884,6 +854,10 @@ func (a *app) cancelAutoCommands() {
 	}
 }
 
+func (a *app) isPanelVisible() bool {
+	return a.panel != nil && a.panel.IsVisible()
+}
+
 func (a *app) show() {
 	start := time.Now()
 	a.reloadSettingsIfChanged()
@@ -891,108 +865,70 @@ func (a *app) show() {
 	a.rebuild()
 	a.auto.Set(map[string]autoState{})
 	a.cancelAutoCommands()
+	a.autoGen++
+	gen := a.autoGen
 	a.switchInputSource()
-	a.panel.Show()
-	// 设置窗口开着时，普通窗口会盖住非激活面板；显式聚焦面板，确保它浮到最前。
-	a.panel.Focus()
-	a.focusInput()
-	// 定时器跑在后台 goroutine，而 ui.Element.Focus 只允许在 UI 线程调用。
-	for _, delay := range []time.Duration{120 * time.Millisecond, 400 * time.Millisecond} {
-		time.AfterFunc(delay, func() { a.onMain(a.focusInput) })
+	if a.panel != nil {
+		a.panel.Show()
+		a.panel.Focus()
 	}
-	time.AfterFunc(30*time.Millisecond, func() {
-		// 定时器跑在后台 goroutine：自动执行会改 a.auto / a.handles，必须回 UI 线程。
+	a.focusInput()
+	for _, delay := range []time.Duration{120 * time.Millisecond, 400 * time.Millisecond} {
+		a.sys.afterFunc(delay, func() { a.onMain(a.focusInput) })
+	}
+	a.sys.afterFunc(30*time.Millisecond, func() {
 		a.onMain(func() {
-			if panelVisible(a) {
-				a.runAutoCommands()
+			if a.autoGen == gen && a.isPanelVisible() {
+				a.runAutoCommands(gen)
 			}
 		})
 	})
 	log.Printf("panel shown in %dms", time.Since(start).Milliseconds())
 }
 
-// inputSourceCurrent / inputSourceSelect 是真实现（Carbon TIS）的入口，留成变量是为了
-// 单测能换成假的：go test 里没有输入法可切，能验的只有「什么时候切、切到哪个」。
-// 跟 registerGlobalShortcut 是同一套做法。
-var (
-	inputSourceCurrent = inputsource.Current
-	inputSourceSelect  = inputsource.Select
-)
-
-// 面板隐藏到焦点真的交回上一个应用之间有几十毫秒空档，太早切输入法一样会被
-// 那个应用自己的输入源盖掉，所以延一小段再切（跟 focusInput 的重试同量级）。
-// 留成变量是为了单测不用真等。
-var inputSourceRestoreDelay = 120 * time.Millisecond
-
-// panelVisible 单独抽成变量，好让「面板是否还开着」在单测里可以替换：
-// 真正的 mygo 窗口要跑在 app runloop 里，go test 造不出来。
-var panelVisible = func(a *app) bool { return a.panel != nil && a.panel.IsVisible() }
-
-// switchInputSource 呼出时切到配置的输入法并记住原输入法（旧版行为）。
 func (a *app) switchInputSource() {
-	if a.settings.DefaultInputSource == nil || *a.settings.DefaultInputSource == "" {
+	st := a.store.Current()
+	if st.DefaultInputSource == nil || *st.DefaultInputSource == "" {
 		return
 	}
-	want := *a.settings.DefaultInputSource
-	cur := inputSourceCurrent()
+	want := *st.DefaultInputSource
+	cur := a.sys.inputSourceCurrent()
 	if cur == want {
 		return
 	}
 	if a.previousInputSource == "" {
 		a.previousInputSource = cur
 	}
-	selectInputSource(want, "切换")
+	a.selectInputSource(want, "切换")
 }
 
-// restoreInputSourceAfter 在面板隐藏之后把输入法切回呼出前的那个。
-//
-// 顺序是关键：面板还占着焦点时切输入源，系统会把这次切换记在本进程名下，等焦点
-// 交回用户上一个应用时又被它的输入源盖掉，表现出来的就是「关了面板输入法没变」。
-// 所以先 hideWindow 再切，而且切的那一下还要延后到焦点真的交回去之后。
-func (a *app) restoreInputSourceAfter(hideWindow func()) {
-	hideWindow()
-	prev := a.previousInputSource
-	if prev == "" {
-		return
-	}
-	a.previousInputSource = ""
-	time.AfterFunc(inputSourceRestoreDelay, func() {
-		a.applyOnMain(func() { a.applyInputSourceRestore(prev) })
-	})
-}
-
-// applyInputSourceRestore 是延时到点后的那一步：面板已经关掉才真的切回去。
-// 期间又把面板叫出来时不能切：那会把刚切好的默认输入法盖掉，原输入法留着，
-// 等下一次关面板再恢复。
 func (a *app) applyInputSourceRestore(prev string) {
-	if panelVisible(a) {
+	if a.isPanelVisible() {
 		if a.previousInputSource == "" {
 			a.previousInputSource = prev
 		}
 		return
 	}
-	selectInputSource(prev, "恢复")
+	a.selectInputSource(prev, "恢复")
 }
 
-// selectInputSource 切到输入源 id，action 是日志里的动作名（切换 / 恢复）。
-// 切不过去只记日志：输入法不该拖累面板的开与关。
-func selectInputSource(id, action string) {
-	if inputSourceCurrent() == id {
+func (a *app) selectInputSource(id, action string) {
+	if a.sys.inputSourceCurrent() == id {
 		return
 	}
-	if err := inputSourceSelect(id); err != nil {
+	if err := a.sys.inputSourceSelect(id); err != nil {
 		log.Printf("%s输入法失败: %v", action, err)
 	}
 }
 
 func (a *app) focusInput() {
-	if panelVisible(a) {
+	if a.isPanelVisible() && a.field != nil {
 		a.input.Focus()
 	}
 }
 
 func (a *app) toggle() {
-	if panelVisible(a) {
+	if a.isPanelVisible() {
 		a.hide()
 	} else {
 		a.show()
@@ -1000,52 +936,40 @@ func (a *app) toggle() {
 }
 
 func (a *app) hide() {
-	if !panelVisible(a) {
+	if !a.isPanelVisible() {
 		return
 	}
+	a.autoGen++
 	a.cancelAutoCommands()
-	// 面板是隐藏而非关闭，框架要等退出才保存窗口几何：这里直接落盘，
-	// 强杀或崩溃也不会丢位置。
 	if a.windowStates != nil {
 		if err := a.windowStates.remember(paletteStateKey, a.panel.Bounds()); err != nil {
 			log.Printf("保存面板位置失败: %v", err)
 		}
 	}
-	// 输入法必须在窗口隐藏之后恢复，顺序的理由见 restoreInputSourceAfter。
-	a.restoreInputSourceAfter(a.panel.Hide)
-}
-
-// applyOnMain 是「有面板就走 UI 线程，没面板就直接执行」的 onMain：
-// 单测里 a.panel 是 nil，onMain 会把回调丢掉，延时的输入法恢复就无从验证。
-func (a *app) applyOnMain(fn func()) {
-	if a.panel == nil {
-		fn()
+	// 先隐藏窗口把焦点交回上一个应用，再延后恢复输入法，否则切换会记在本进程名下。
+	a.panel.Hide()
+	prev := a.previousInputSource
+	if prev == "" {
 		return
 	}
-	a.onMain(fn)
+	a.previousInputSource = ""
+	a.sys.afterFunc(inputSourceRestoreDelay, func() {
+		a.onMain(func() { a.applyInputSourceRestore(prev) })
+	})
 }
 
-// setPanelResized 记下「用户拖过面板尺寸」这一位：面板默认按内容自适应高度，
-// 拖过之后必须停掉自适应，否则下次启动 fitPanelHeight 会盖掉用户设的高度。
-// 只记这一位，不记尺寸——几何归 window-state.json，记两处就成了两份真相。
 func (a *app) setPanelResized(resized bool) {
-	if a.settings.PaletteResized == resized || a.settingsErr != nil {
+	if a.store.Current().PaletteResized == resized || a.store.Err() != nil {
 		return
 	}
-	// 写盘前先按 mtime 重读：面板开着时用户可能手改了 settings.json，
-	// 直接拿内存里的旧快照保存会把外部修改覆盖掉。
 	a.reloadSettingsIfChanged()
-	a.settings.PaletteResized = resized
-	// 同步写：异步写用的是调用那一刻的快照，整文件覆盖会追掉命令库刚保存
-	// 的内容（例如用户刚点完「保存更改」）。两次写现在都排在 UI 线程上。
-	if err := a.saveSettings(a.settings); err != nil {
+	if _, err := a.updateSettings(func(st *config.Settings) {
+		st.PaletteResized = resized
+	}); err != nil {
 		log.Printf("保存面板尺寸状态失败: %v", err)
 	}
 }
 
-// onMain 在 UI 线程执行 fn 并等它返回。面板的 Content 与信号都活在主线程上，
-// 后台 goroutine 要读写配置就通过它排队；事件循环已退出时 fn 会被丢弃，
-// 因此用超时兜底，避免退出过程中调用方永久阻塞。
 func (a *app) onMain(fn func()) {
 	if a.panel == nil {
 		return
@@ -1062,34 +986,14 @@ func (a *app) onMain(fn func()) {
 	}
 }
 
-// settingsModChanged 报告磁盘上的 settings.json 是否与记录的 mtime 不同。
-// 后台 goroutine 也会调用，所以 mtime 用原子值保存。
-func (a *app) settingsModChanged(info os.FileInfo) bool {
-	return a.settingsMod.Load() != info.ModTime().UnixNano()
+func (a *app) updateSettings(fn func(*config.Settings)) (config.Settings, error) {
+	return a.store.Update(func(st *config.Settings) error {
+		fn(st)
+		return nil
+	})
 }
 
-func (a *app) setSettingsMod(t time.Time) {
-	a.settingsMod.Store(t.UnixNano())
-}
-
-// saveSettings 统一写盘入口：配置解析失败时拒绝写回，
-// 避免在读不出用户配置的情况下用默认值覆盖原文件。
-func (a *app) saveSettings(st config.Settings) error {
-	if a.settingsErr != nil {
-		return fmt.Errorf("配置文件无法解析，已停止写回以保护原文件")
-	}
-	if err := config.SaveSettings(a.settingsPath, st); err != nil {
-		return err
-	}
-	if info, err := os.Stat(a.settingsPath); err == nil {
-		a.setSettingsMod(info.ModTime())
-	}
-	return nil
-}
-
-// watchSettings 每 300ms 检查 settings.json 的 mtime，外部编辑器保存后自动生效。
-// 后台 goroutine 只做 Stat，读到变化再把重载整体交给 UI 线程：
-// a.settings 与它派生的信号都归 UI 线程所有，跨线程读写在 -race 下必然报冲突。
+// 后台 goroutine 只做 mtime 检测，实际重载与 UI 信号刷新统一交回主线程执行。
 func (a *app) watchSettings() {
 	t := time.NewTicker(300 * time.Millisecond)
 	defer t.Stop()
@@ -1097,50 +1001,61 @@ func (a *app) watchSettings() {
 		if a.quitting.Load() {
 			return
 		}
-		info, err := os.Stat(a.settingsPath)
-		if err != nil || !a.settingsModChanged(info) {
+		if !a.store.DiskChanged() {
 			continue
 		}
 		a.onMain(a.reloadFromDisk)
 	}
 }
 
-// reloadFromDisk 重载外部编辑后的配置，必须在 UI 线程执行（由 onMain 进入）。
 func (a *app) reloadFromDisk() {
-	info, err := os.Stat(a.settingsPath)
-	if err != nil || !a.settingsModChanged(info) {
+	if !a.store.DiskChanged() {
 		return
 	}
 	// 命令库里有未保存的编辑时不覆盖，保存/取消后下一次 tick 再重载。
-	if su := a.settingsUI; su != nil && su.win != nil && su.win.IsVisible() && su.dirty() {
+	if su := a.settingsUI; a.sys.settingsWindowVisible(su) && su.dirty() {
 		return
 	}
-	a.loadSettings()
-	if a.settingsErr != nil {
+	reloaded, err := a.store.ReloadIfChanged()
+	if err != nil {
+		log.Printf("配置加载失败: %v", err)
+		return
+	}
+	if !reloaded {
 		return
 	}
 	log.Printf("外部配置变更，已自动重载")
-	if panelVisible(a) {
+	if a.isPanelVisible() {
 		a.rebuild()
 	}
-	if su := a.settingsUI; su != nil && su.win != nil && su.win.IsVisible() {
-		// 卡片换成磁盘上的内容，比对基准也要跟着换，否则会被当成未保存的修改。
-		su.markSaved()
-		su.build()
-		su.refreshHistory()
-	}
+	a.syncCleanLibraryAfterReload()
 }
 
 func (a *app) reloadSettingsIfChanged() {
-	info, err := os.Stat(a.settingsPath)
+	reloaded, err := a.store.ReloadIfChanged()
 	if err != nil {
+		log.Printf("配置加载失败: %v", err)
 		return
 	}
-	if !a.settingsModChanged(info) {
+	if reloaded {
+		a.syncCleanLibraryAfterReload()
+	}
+}
+
+func (a *app) syncCleanLibraryAfterReload() {
+	su := a.settingsUI
+	if !a.sys.settingsWindowVisible(su) || su.dirty() {
 		return
 	}
-	a.loadSettings()
-	a.setSettingsMod(info.ModTime())
+	su.resetFromStore()
+	if su.win != nil {
+		su.build()
+	} else {
+		su.rebuildCardsFromState()
+		su.syncGroups()
+		su.refreshDirty()
+	}
+	su.refreshHistory()
 }
 
 func (a *app) setUpTray() {
@@ -1176,97 +1091,34 @@ func (a *app) trayMenu() *mygo.Menu {
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: click(a.openLibraryWindow)},
-		{Label: "执行历史", Accelerator: "CmdOrCtrl+H", Click: click(a.openHistory)},
+		{Label: "执行历史", Accelerator: "CmdOrCtrl+H", Click: click(func() { a.openSettingsRoute(library.HistoryRoute()) })},
 		mygo.Separator(),
-		{Label: "检查更新", Click: click(checkForUpdates)},
+		{Label: "检查更新", Click: click(func() { a.sys.checkForUpdates() })},
 		mygo.Separator(),
 		{Label: "退出", Accelerator: "CmdOrCtrl+Q", Click: click(func() { mygo.App.Quit() })},
 	})
 }
 
-// 系统登录项 API 同样抽成包级变量，便于测试替换。
-var (
-	setOpenAtLogin = mygo.App.SetOpenAtLogin
-	openAtLogin    = mygo.App.OpenAtLogin
-)
-
-// reconcileLaunchAtLogin 以系统登录项为准回写 settings（旧版 AppDelegate 同样做法）。
-// 否则 settings.json 记着 true 而系统里早被用户关掉时，设置页的开关会一直显示为开、
-// 再点保存也不会重新注册，等于永远关不掉。
 func (a *app) reconcileLaunchAtLogin() {
-	actual := openAtLogin()
-	if a.settings.LaunchAtLogin == actual {
+	actual := a.sys.openAtLogin()
+	if a.store.Current().LaunchAtLogin == actual {
 		return
 	}
-	st := a.settings
-	st.LaunchAtLogin = actual
-	if err := a.saveSettings(st); err != nil {
+	if _, err := a.updateSettings(func(st *config.Settings) {
+		st.LaunchAtLogin = actual
+	}); err != nil {
 		log.Printf("同步登录项状态失败: %v", err)
-		return
 	}
-	a.settings = st
 }
 
-// syncLaunchAtLogin 在保存设置前把「登录时启动」落到系统；失败就返回错误、不落盘，
-// 避免配置里留下一个系统上并未生效的值。
 func (a *app) syncLaunchAtLogin(want bool) error {
-	if want == openAtLogin() {
+	if want == a.sys.openAtLogin() {
 		return nil
 	}
-	if err := setOpenAtLogin(want); err != nil {
+	if err := a.sys.setOpenAtLogin(want); err != nil {
 		return fmt.Errorf("设置登录时启动失败: %w", err)
 	}
 	return nil
-}
-
-func (a *app) registerShortcut() {
-	want := a.shortcutOrDefault()
-	if want == "" {
-		return
-	}
-	if err := registerGlobalShortcut(want, a.toggle); err != nil {
-		log.Printf("注册快捷键 %s 失败: %v", want, err)
-		return
-	}
-	a.shortcut = want
-	a.registered = want
-}
-
-// shortcutOrDefault 读新版 shortcut.json，其次旧版 UserDefaults；
-// 都没有就返回空（旧版本身没有内置默认值）。
-func (a *app) shortcutOrDefault() string {
-	return a.shortcutToApply()
-}
-
-func oldShortcut() string {
-	out, err := exec.Command("defaults", "read", oldBundleID, "KeyboardShortcuts_commandPalette").Output()
-	if err != nil {
-		return ""
-	}
-	var raw struct {
-		CarbonKeyCode   int `json:"carbonKeyCode"`
-		CarbonModifiers int `json:"carbonModifiers"`
-	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &raw); err != nil {
-		return ""
-	}
-	key, ok := carbonKeys[raw.CarbonKeyCode]
-	if !ok {
-		return ""
-	}
-	var parts []string
-	for _, m := range []struct {
-		bit  int
-		name string
-	}{{256, "Cmd"}, {4096, "Ctrl"}, {2048, "Alt"}, {512, "Shift"}} {
-		if raw.CarbonModifiers&m.bit != 0 {
-			parts = append(parts, m.name)
-		}
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return strings.Join(append(parts, strings.ToUpper(key)), "+")
 }
 
 func composing(t *ui.TextInputElement) bool {
@@ -1322,15 +1174,6 @@ func truncateRunes(s string, limit int) string {
 }
 
 var digitKeys = map[int]ui.Key{0: ui.Key1, 1: ui.Key2, 2: ui.Key3, 3: ui.Key4, 4: ui.Key5, 5: ui.Key6, 6: ui.Key7, 7: ui.Key8, 8: ui.Key9}
-
-var carbonKeys = map[int]string{
-	0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v",
-	11: "b", 12: "q", 13: "w", 14: "e", 15: "r", 16: "y", 17: "t",
-	18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9", 26: "7",
-	27: "-", 28: "8", 29: "0", 30: "]", 31: "o", 32: "u", 33: "[", 34: "i", 35: "p",
-	37: "l", 38: "j", 39: "'", 40: "k", 41: ";", 42: "\\", 43: ",", 44: "/", 45: "n",
-	46: "m", 47: ".",
-}
 
 var (
 	page      = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip), s.Radius(16))

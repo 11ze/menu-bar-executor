@@ -25,9 +25,8 @@ func diskCmd(id, name string) config.Command {
 func savedLibraryUI(t *testing.T, cmds ...config.Command) (*app, *settingsUI) {
 	t.Helper()
 	a := newTestApp(t)
-	a.settings = config.Settings{Commands: cmds}
+	seedTestSettings(a, config.Settings{Commands: cmds})
 	su := newLibraryUI(a)
-	su.markSaved()
 	return a, su
 }
 
@@ -83,8 +82,6 @@ func TestNewCommandRowIsNewAndLeavesSavedRowsClean(t *testing.T) {
 	_, su := savedLibraryUI(t, diskCmd(idA, "第一条"))
 
 	su.appendNewCommand(newCmd(idN))
-	rebuildCards(su)
-	su.refreshDirty()
 
 	added := su.cards[indexOfCommand(su.cards, idN)]
 	if added == nil || !su.cardIsNew(added) {
@@ -137,7 +134,7 @@ func TestSaveCardKeepsOtherCardsEditsAcrossRebuild(t *testing.T) {
 	if !su.saveCard(idA) {
 		t.Fatal("保存当前条失败")
 	}
-	rebuildCards(su)
+	su.rebuildCardsFromState()
 	su.refreshDirty()
 
 	if got := su.cards[1].name.Peek(); got != "第二条改" {
@@ -190,7 +187,6 @@ func TestImmediatePersistSkipsOtherCardsUnsavedEdits(t *testing.T) {
 func TestSaveCardInsertsNewCommandInOrder(t *testing.T) {
 	a, su := savedLibraryUI(t, diskCmd(idA, "第一条"))
 	su.appendNewCommand(newCmd(idN))
-	rebuildCards(su)
 	su.cards[1].name.Set("新命令改名")
 	su.refreshDirty()
 
@@ -250,8 +246,8 @@ func TestUndoCardRestoresOnlyThatCommand(t *testing.T) {
 	if su.dirtyCount() != 1 {
 		t.Errorf("未保存条数 = %d，想要 1", su.dirtyCount())
 	}
-	if got := su.a.settings.Commands[0].Name; got != "第一条" {
-		t.Errorf("内存副本没跟上撤销：%q", got)
+	if got, _ := su.state.Draft(idA); got.Name != "第一条" {
+		t.Errorf("草稿没跟上撤销：%q", got.Name)
 	}
 	if settingsFileExists(t, a) {
 		t.Error("撤销不该写盘")
@@ -262,7 +258,6 @@ func TestUndoCardRestoresOnlyThatCommand(t *testing.T) {
 func TestUndoNewCommandRemovesRow(t *testing.T) {
 	a, su := savedLibraryUI(t, diskCmd(idA, "第一条"))
 	su.appendNewCommand(newCmd(idN))
-	rebuildCards(su)
 	su.selCmd.Set(idN)
 	su.refreshDirty()
 
@@ -282,8 +277,8 @@ func TestUndoNewCommandRemovesRow(t *testing.T) {
 	if su.dirtyCount() != 0 {
 		t.Errorf("撤销新增后未保存条数 = %d，想要 0", su.dirtyCount())
 	}
-	if got := commandIDs(su.a.settings.Commands); !slices.Equal(got, []string{idA}) {
-		t.Errorf("内存副本 = %v，想要只剩 [%s]", got, idA)
+	if got := commandIDs(su.state.Drafts()); !slices.Equal(got, []string{idA}) {
+		t.Errorf("草稿列表 = %v，想要只剩 [%s]", got, idA)
 	}
 	if settingsFileExists(t, a) {
 		t.Error("撤销新增不该写盘")
@@ -299,8 +294,6 @@ func TestDeleteSavedCommandPersistsOnlyTheDeletion(t *testing.T) {
 	if !su.deleteCommandAt(indexOfCommand(su.cards, idB)) {
 		t.Fatal("删除失败")
 	}
-	rebuildCards(su)
-	su.refreshDirty()
 
 	saved := loadCommands(t, a)
 	if got := commandIDs(saved); !slices.Equal(got, []string{idA}) {
@@ -317,24 +310,19 @@ func TestDeleteSavedCommandPersistsOnlyTheDeletion(t *testing.T) {
 	}
 }
 
-// 还没保存的新增行删掉就彻底没了：磁盘原样不动，也不留未保存状态。
 func TestDeleteNewCommandLeavesDiskUntouched(t *testing.T) {
 	a, su := savedLibraryUI(t, diskCmd(idA, "第一条"))
 	su.appendNewCommand(newCmd(idN))
-	rebuildCards(su)
-	su.refreshDirty()
 
 	if !su.deleteCommandAt(indexOfCommand(su.cards, idN)) {
 		t.Fatal("删除新增行失败")
 	}
-	rebuildCards(su)
-	su.refreshDirty()
 
 	if su.dirtyCount() != 0 {
 		t.Errorf("删掉新增行后未保存条数 = %d，想要 0", su.dirtyCount())
 	}
-	if got := commandIDs(loadCommands(t, a)); !slices.Equal(got, []string{idA}) {
-		t.Errorf("磁盘命令 = %v，想要只剩 [%s]", got, idA)
+	if settingsFileExists(t, a) {
+		t.Error("删除未保存的新增行不该写盘")
 	}
 }
 
@@ -403,7 +391,6 @@ func TestInspectorActionsDisabledWhenClean(t *testing.T) {
 func TestListRowMarksEditedAndNewCommands(t *testing.T) {
 	a, su := savedLibraryUI(t, diskCmd(idA, "第一条"))
 	su.appendNewCommand(newCmd(idN))
-	rebuildCards(su)
 	su.cards[0].name.Set("第一条改")
 	su.refreshDirty()
 
@@ -463,7 +450,7 @@ func TestSidebarShowsUnsavedCount(t *testing.T) {
 // 设置页拨开关只写偏好项：单条保存之后，别条卡片还没保存的编辑不能跟着落盘。
 func TestPrefsChangeSkipsOtherCardsUnsavedEdits(t *testing.T) {
 	a, su := savedLibraryUI(t, diskCmd(idA, "第一条"), diskCmd(idB, "第二条"))
-	stubLoginItem(t, false, nil)
+	stubLoginItem(a, false, nil)
 	su.launchAtLogin = ui.NewSignal(false)
 	su.inputSource = ui.NewSignal("不切换")
 	su.inputIDs = map[string]string{"不切换": ""}

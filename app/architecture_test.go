@@ -10,7 +10,7 @@ package main
 //     所以别名 import（ex "os/exec"）也躲不过。
 //  2. 源码扫一遍启动进程的调用，每一处都必须被 execAllowlist 里登记的 marker 命中。
 //
-// main.go 有一处历史迁移用的只读读取（默认快捷键），登记在下面并写明理由。
+// shortcut.go 有一处历史迁移用的只读读取（默认快捷键），登记在下面并写明理由。
 
 import (
 	"go/parser"
@@ -31,7 +31,7 @@ type execAllowance struct {
 
 var execAllowlist = []execAllowance{
 	{
-		file:    "main.go",
+		file:    "shortcut.go",
 		markers: []string{`exec.Command("defaults", "read"`},
 		reason:  "读取旧版 com.cai.menu-bar-executor 的快捷键设置，只读迁移用，不执行用户命令",
 	},

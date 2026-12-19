@@ -665,80 +665,76 @@ func TestNoHandDrawnFrameworkControls(t *testing.T) {
 	}
 }
 
-// TestTestHooksUseCleanup 保证测试改写包级桩变量时必定用 t.Cleanup 还原。
-// 手动在测试末尾还原一旦中途 Fatal 就会跳过，污染后续用例。
-func TestTestHooksUseCleanup(t *testing.T) {
-	hooks := map[string]bool{
-		"settingsWindowVisible":    true,
-		"showSettingsWindow":       true,
-		"copyToClipboard":          true,
-		"runCommand":               true,
-		"registerGlobalShortcut":   true,
-		"unregisterGlobalShortcut": true,
-		"setOpenAtLogin":           true,
-		"openAtLogin":              true,
-		"inputSourceCurrent":       true,
-		"inputSourceSelect":        true,
-		"panelVisible":             true,
-	}
-	files, err := filepath.Glob("*_test.go")
+// 禁止在 package main 生产代码里声明包级可变函数变量作为隐式测试钩子，
+// 包括 func 类型、func 字面量与 pkg.Fn 函数别名；外部副作用统一走 sysDeps 注入。
+func TestNoPackageLevelMutableFuncHooks(t *testing.T) {
+	files, err := filepath.Glob("*.go")
 	if err != nil {
-		t.Fatalf("列测试文件失败：%v", err)
+		t.Fatalf("列源文件失败：%v", err)
 	}
 	fset := token.NewFileSet()
-	checked := 0
-	for _, file := range files {
-		parsed, err := parser.ParseFile(fset, file, nil, 0)
-		if err != nil {
-			t.Fatalf("解析 %s 失败：%v", file, err)
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
 		}
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+		checkFileNoMutableFuncHooks(t, fset, path)
+	}
+}
+
+func checkFileNoMutableFuncHooks(t *testing.T, fset *token.FileSet, path string) {
+	t.Helper()
+	parsed, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("解析 %s 失败：%v", path, err)
+	}
+	funcNames := map[string]bool{}
+	for _, decl := range parsed.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+			funcNames[fn.Name.Name] = true
+		}
+	}
+	for _, decl := range parsed.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		checkVarDeclNoFuncHook(t, fset, path, gd, funcNames)
+	}
+}
+
+func checkVarDeclNoFuncHook(t *testing.T, fset *token.FileSet, path string, gd *ast.GenDecl, funcNames map[string]bool) {
+	t.Helper()
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for i, name := range vs.Names {
+			var val ast.Expr
+			if i < len(vs.Values) {
+				val = vs.Values[i]
 			}
-			assigned := map[string]token.Pos{}
-			restored := map[string]bool{}
-			var inspectBlock func(node ast.Node, inCleanup bool)
-			inspectBlock = func(node ast.Node, inCleanup bool) {
-				ast.Inspect(node, func(n ast.Node) bool {
-					if call, ok := n.(*ast.CallExpr); ok {
-						if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Cleanup" {
-							for _, arg := range call.Args {
-								inspectBlock(arg, true)
-							}
-							return false
-						}
-					}
-					if assign, ok := n.(*ast.AssignStmt); ok && assign.Tok == token.ASSIGN {
-						for _, lhs := range assign.Lhs {
-							id, ok := lhs.(*ast.Ident)
-							if !ok || !hooks[id.Name] {
-								continue
-							}
-							if inCleanup {
-								restored[id.Name] = true
-							} else if _, seen := assigned[id.Name]; !seen {
-								assigned[id.Name] = id.Pos()
-							}
-						}
-					}
-					return true
-				})
-			}
-			inspectBlock(fn.Body, false)
-			for name, pos := range assigned {
-				checked++
-				if !restored[name] {
-					line := fset.Position(pos).Line
-					t.Errorf("%s:%d (%s) 改写了包级钩子 %s 但未在 t.Cleanup 中还原", file, line, fn.Name.Name, name)
-				}
+			if isPackageFuncHook(vs.Type, val, funcNames) {
+				line := fset.Position(name.Pos()).Line
+				t.Errorf("%s:%d 声明了包级函数变量 %s：请收口进 sysDeps 显式注入", path, line, name.Name)
 			}
 		}
 	}
-	if checked == 0 {
-		t.Fatal("未扫到任何包级钩子改写，扫描规则大概失效了")
+}
+
+func isPackageFuncHook(typ ast.Expr, val ast.Expr, funcNames map[string]bool) bool {
+	if _, ok := typ.(*ast.FuncType); ok {
+		return true
 	}
+	switch v := val.(type) {
+	case *ast.FuncLit:
+		return true
+	case *ast.SelectorExpr:
+		return true
+	case *ast.Ident:
+		return funcNames[v.Name]
+	}
+	return false
 }
 
 // TestAgentsDocStaysTiny 给 AGENTS.md 定个硬上限：只留入口指针，规则放进测试与脚本 --help。

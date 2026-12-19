@@ -54,13 +54,13 @@ func panelClickApp(t *testing.T) *app {
 	t.Helper()
 	a := newTestApp(t)
 	git := "Git"
-	a.settings = config.Settings{
+	seedTestSettings(a, config.Settings{
 		Commands: []config.Command{
 			{ID: "C1", Name: "查看改动", Command: "true", Group: &git},
 			{ID: "C2", Name: "拉取最新代码", Command: "true", Group: &git},
 		},
 		GroupOrder: []string{git},
-	}
+	})
 	a.query = ui.NewSignal("")
 	a.model = ui.NewSignalFunc(palette.Model{}, modelEqual)
 	a.sel = ui.NewSignal("")
