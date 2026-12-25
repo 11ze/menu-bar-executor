@@ -40,13 +40,14 @@ if [ "${1:-}" = "--gif" ]; then
 	# mp4 的采样表按 VFR 去重，帧时长之和比容器时长长；gif 编码器按帧时长
 	# 计时，直接转会慢约 10%。这里显式按 ffprobe 的时长裁一刀。
 	dur=$(ffprobe -v error -show_entries format=duration -of default=nw=1 "$out" | cut -d= -f2)
-	# fps 取 25：GIF 的帧延迟以 1/100 秒为单位，25fps 正好 4cs，不累积误差。
+	# fps 取 20：GIF 的帧延迟以 1/100 秒为单位，20fps 正好 5cs，不累积误差。
+	# 宽度缩到 1016px：保留 README 阅读所需的清晰度，同时把多幕总览 GIF 体积压在合理范围。
 	# 抖动用 bayer 3：界面多为平涂色块，整片抖动（full）只会把文字边缘撒满噪点、体积翻倍；
 	# 但背景是整幅渐变，256 色只够十来个色阶，不抖就是肉眼可见的条带。bayer 3 只在色阶
 	# 交界撒最轻的网纹，平涂和文字边缘用调色板里的对应色，不受影响。
 	# 调色板按帧间差分统计，静态区域颜色稳定。
 	ffmpeg -v error -y -i "$out" \
-		-vf "fps=25,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
+		-vf "fps=20,scale=1016:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
 		-fps_mode passthrough -t "$dur" -loop 0 "$gif"
 	ls -lh "$gif"
 fi
