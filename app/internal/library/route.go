@@ -90,20 +90,23 @@ func (r Route) MatchesGroup(group string) bool {
 	}
 }
 
+func (r Route) MatchesText(name, command, group, lowerQuery string) bool {
+	if lowerQuery == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(name), lowerQuery) || strings.Contains(strings.ToLower(command), lowerQuery) {
+		return true
+	}
+	_, scoped := r.Scope()
+	return !scoped && strings.Contains(strings.ToLower(strings.TrimSpace(group)), lowerQuery)
+}
+
 func (r Route) MatchesFields(name, command, group, query string) bool {
 	g := strings.TrimSpace(group)
 	if !r.MatchesGroup(g) {
 		return false
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return true
-	}
-	if strings.Contains(strings.ToLower(name), q) || strings.Contains(strings.ToLower(command), q) {
-		return true
-	}
-	_, scoped := r.Scope()
-	return !scoped && strings.Contains(strings.ToLower(g), q)
+	return r.MatchesText(name, command, g, strings.ToLower(strings.TrimSpace(query)))
 }
 
 func (r Route) MatchesCommand(cmd config.Command, query string) bool {

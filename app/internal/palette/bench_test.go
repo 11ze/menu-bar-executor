@@ -38,3 +38,12 @@ func BenchmarkDerive26Query(b *testing.B) {
 		Derive(cmds, func(s string) bool { return len(s) > 3 }, order, GroupVisibility{}, 0)
 	}
 }
+
+func BenchmarkDerive200(b *testing.B) {
+	cmds := benchCommands(200)
+	order := []string{"Git", "运维"}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		Derive(cmds, nil, order, GroupVisibility{}, 0)
+	}
+}

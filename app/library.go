@@ -106,6 +106,11 @@ func (su *settingsUI) body() {
 	ui.Watch(func() ui.Preferences { return c.Preferences() }, func(p, _ ui.Preferences) {
 		applyInsetFocusRing(c, p)
 	})
+	ui.Watch(su.dirty, func(isDirty, _ bool) {
+		if !isDirty {
+			su.a.flushPendingExternalReload()
+		}
+	})
 	su.shortcuts()
 	ui.Column().Style(style.Of(style.Width(style.Fill), style.Height(style.Fill)), rootBg).Children(func() {
 		su.headerBar()
@@ -223,6 +228,7 @@ func (su *settingsUI) requestClose() {
 		su.win.Hide()
 		return
 	}
+	su.a.flushPendingExternalReload()
 	su.win.Hide()
 }
 
@@ -366,11 +372,12 @@ func (su *settingsUI) sidebarLib() {
 				if count == nil {
 					return
 				}
+				countMemo := ui.NewMemo(count)
 				ui.Text("").Style(style.Of(style.Grow(1)))
 				// mygo 没有数字徽标控件，这个圆角计数胶囊只能自绘。
-				ui.Show(func() bool { return count() > 0 }, func() {
+				ui.Show(func() bool { return countMemo.Get() > 0 }, func() {
 					ui.Row().Style(libNavCount).Children(func() {
-						ui.Text(func() string { return strconv.Itoa(count()) }).Style(libNavCountText)
+						ui.Text(func() string { return strconv.Itoa(countMemo.Get()) }).Style(libNavCountText)
 					})
 				})
 			})
@@ -505,12 +512,20 @@ func (su *settingsUI) sidebarLib() {
 }
 
 func (su *settingsUI) visibleCards() []*commandCard {
-	q := su.listQ.Get()
+	q := strings.ToLower(strings.TrimSpace(su.listQ.Get()))
 	route := su.route.Get()
 	cards := su.cardsSig.Get()
+	_, scoped := route.Scope()
+	if q == "" && !scoped {
+		return cards
+	}
 	out := make([]*commandCard, 0, len(cards))
 	for _, c := range cards {
-		if route.MatchesFields(c.name.Get(), c.command.Get(), c.group.Get(), q) {
+		g := c.group.Get()
+		if !route.MatchesGroup(g) {
+			continue
+		}
+		if q == "" || route.MatchesText(c.name.Get(), c.command.Get(), g, q) {
 			out = append(out, c)
 		}
 	}
@@ -558,7 +573,8 @@ func (su *settingsUI) commandsRoute() {
 				})
 				ui.List(cards, func(c *commandCard) string { return c.id }, func(c *commandCard, r ui.ListRow) {
 					su.listRow(c, r)
-				}).Select(su.selCmd).
+				}).RowHeight(42).
+					Select(su.selCmd).
 					KeepAccent().
 					SelectionColor(style.Transparent).
 					RowStyle(style.Of(style.Padding(1, 0))).
@@ -635,18 +651,25 @@ func (su *settingsUI) listRow(c *commandCard, r ui.ListRow) {
 }
 
 func (su *settingsUI) inspector() {
-	ui.For(su.cardsSig, func(c *commandCard) string { return c.id }, func(c *commandCard) {
-		ui.Show(func() bool { return su.selCmd.Get() == c.id }, func() { su.inspectorFor(c) })
-	})
-	ui.Show(func() bool {
+	selectedCard := ui.NewMemo(func() *commandCard {
+		id := su.selCmd.Get()
 		cards := su.cardsSig.Get()
-		return len(cards) == 0 || indexOfCommand(cards, su.selCmd.Get()) < 0
-	}, func() {
-		ui.Column().Style(style.Of(style.Grow(1), style.Align(style.Center), style.Direction(style.Vertical), style.Gap(8), style.Padding(24))).Children(func() {
-			ui.Text("选择一条命令").Style(style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colText)))
-			ui.Text("从左边的列表选择命令，或新建一条。").Style(style.Of(style.FontSize(11), style.TextColor(colMuted)))
-			su.smallBtn("添加命令", func() { su.addCommand() })
-		})
+		if i := indexOfCommand(cards, id); i >= 0 {
+			return cards[i]
+		}
+		return nil
+	})
+	ui.Dynamic(func() {
+		c := selectedCard.Get()
+		if c == nil {
+			ui.Column().Style(style.Of(style.Grow(1), style.Align(style.Center), style.Direction(style.Vertical), style.Gap(8), style.Padding(24))).Children(func() {
+				ui.Text("选择一条命令").Style(style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colText)))
+				ui.Text("从左边的列表选择命令，或新建一条。").Style(style.Of(style.FontSize(11), style.TextColor(colMuted)))
+				su.smallBtn("添加命令", func() { su.addCommand() })
+			})
+			return
+		}
+		su.inspectorFor(c)
 	})
 }
 
@@ -856,7 +879,8 @@ func (su *settingsUI) historyRoute() {
 				items := ui.NewMemoFunc(recs, slices.Equal)
 				ui.List(items, func(r history.Record) string { return r.ID }, func(r history.Record, row ui.ListRow) {
 					su.histRow(r, row)
-				}).Select(su.histSel).
+				}).RowHeight(42).
+					Select(su.histSel).
 					KeepAccent().
 					SelectionColor(style.Transparent).
 					RowStyle(style.Of(style.Padding(1, 0))).
@@ -903,30 +927,34 @@ func (su *settingsUI) histRow(r history.Record, row ui.ListRow) {
 		})
 }
 
+type optHistoryRecord struct {
+	rec history.Record
+	ok  bool
+}
+
 func (su *settingsUI) histDetail() {
-	ui.Show(func() bool {
-		var found bool
+	selectedRec := ui.NewMemo(func() optHistoryRecord {
+		id := su.histSel.Get()
+		if id == "" {
+			return optHistoryRecord{}
+		}
 		for _, r := range su.records.Get() {
-			if r.ID == su.histSel.Get() {
-				found = true
-				break
+			if r.ID == id {
+				return optHistoryRecord{rec: r, ok: true}
 			}
 		}
-		return !found
-	}, func() {
-		ui.Column().Style(style.Of(style.Grow(1), style.Align(style.Center), style.Direction(style.Vertical), style.Gap(8), style.Padding(24))).Children(func() {
-			ui.Text("执行之后，记录会显示在这里").Style(style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colText)))
-			ui.Text("手动执行的命令会记录时间、原文、成败与输出。").Style(style.Of(style.FontSize(11), style.TextColor(colMuted)))
-		})
+		return optHistoryRecord{}
 	})
-	// 记录会变（执行完、清空）：view body 只跑一次，放进 Dynamic 才会重建。
 	ui.Dynamic(func() {
-		for _, rec := range su.records.Get() {
-			rec := rec
-			ui.Show(func() bool { return su.histSel.Get() == rec.ID }, func() {
-				su.histDetailFor(rec)
+		sel := selectedRec.Get()
+		if !sel.ok {
+			ui.Column().Style(style.Of(style.Grow(1), style.Align(style.Center), style.Direction(style.Vertical), style.Gap(8), style.Padding(24))).Children(func() {
+				ui.Text("执行之后，记录会显示在这里").Style(style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colText)))
+				ui.Text("手动执行的命令会记录时间、原文、成败与输出。").Style(style.Of(style.FontSize(11), style.TextColor(colMuted)))
 			})
+			return
 		}
+		su.histDetailFor(sel.rec)
 	})
 }
 
@@ -997,12 +1025,19 @@ func commandForRecord(rec history.Record) *config.Command {
 }
 
 func (su *settingsUI) findCommandForRecord(rec history.Record) (string, bool) {
-	for _, c := range su.a.store.Current().Commands {
-		if c.Name == rec.CommandName && c.Command == rec.CommandText {
-			return c.ID, true
+	id := ""
+	found := false
+	su.a.store.View(func(st *config.Settings) {
+		for i := range st.Commands {
+			c := &st.Commands[i]
+			if c.Name == rec.CommandName && c.Command == rec.CommandText {
+				id = c.ID
+				found = true
+				return
+			}
 		}
-	}
-	return "", false
+	})
+	return id, found
 }
 
 func (su *settingsUI) revealCommand(id string) {

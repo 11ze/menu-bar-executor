@@ -2,6 +2,7 @@ package library
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -306,5 +307,24 @@ func TestUpdatePrefsAndSaveAll(t *testing.T) {
 	}
 	if st.Dirty() || !store.cur.PaletteResized || len(store.cur.Commands) != 2 || store.cur.Commands[0].Name != "第一条未保存" {
 		t.Fatalf("SaveAll result mismatch: dirty=%v cur=%+v", st.Dirty(), store.cur)
+	}
+}
+
+func BenchmarkIsCommandDirty200(b *testing.B) {
+	cmds := make([]config.Command, 200)
+	for i := range cmds {
+		cmds[i] = config.Command{
+			ID:      fmt.Sprintf("%08X-0000-0000-0000-%012d", i, i),
+			Name:    fmt.Sprintf("Command %d", i),
+			Command: "echo hi",
+		}
+	}
+	st := New(config.Settings{Commands: cmds})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for j := range cmds {
+			_ = st.IsCommandDirty(cmds[j])
+		}
 	}
 }

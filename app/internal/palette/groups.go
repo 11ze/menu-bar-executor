@@ -50,20 +50,20 @@ func ManagedGroupNames(commands []config.Command, groupOrder []string) []string 
 	out := make([]string, 0, len(groupOrder)+len(commands))
 	seen := make(map[string]bool, len(groupOrder)+len(commands))
 	for _, raw := range groupOrder {
-		g := config.NormalizedGroup(&raw)
-		if g == nil || seen[*g] {
+		g := strings.TrimSpace(raw)
+		if g == "" || seen[g] {
 			continue
 		}
-		seen[*g] = true
-		out = append(out, *g)
+		seen[g] = true
+		out = append(out, g)
 	}
 	for i := range commands {
-		g := config.NormalizedGroup(commands[i].Group)
-		if g == nil || seen[*g] {
+		g, ok := config.TrimmedGroup(commands[i].Group)
+		if !ok || seen[g] {
 			continue
 		}
-		seen[*g] = true
-		out = append(out, *g)
+		seen[g] = true
+		out = append(out, g)
 	}
 	return out
 }

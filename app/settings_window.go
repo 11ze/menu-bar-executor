@@ -494,6 +494,14 @@ func cmdIDPrefix(id string) string {
 }
 
 // 仅在失败时直接弹常驻提示：关窗路径紧随成功返回 Hide，成功提示由调用方决定。
+func (su *settingsUI) finishMutation() {
+	su.syncGroups()
+	su.refreshDirty()
+	if !su.dirty() {
+		su.a.flushPendingExternalReload()
+	}
+}
+
 func (su *settingsUI) commit() bool {
 	su.syncDraftsFromCards()
 	wantLogin := su.launchAtLogin.Peek()
@@ -506,8 +514,7 @@ func (su *settingsUI) commit() bool {
 		notifyFail("保存失败", err.Error())
 		return false
 	}
-	su.syncGroups()
-	su.refreshDirty()
+	su.finishMutation()
 	return true
 }
 
@@ -588,8 +595,7 @@ func (su *settingsUI) saveCard(id string) bool {
 	if !saved {
 		return false
 	}
-	su.syncGroups()
-	su.refreshDirty()
+	su.finishMutation()
 	return true
 }
 
@@ -617,8 +623,7 @@ func (su *settingsUI) undoCard(id string) bool {
 	}
 	if !res.Removed {
 		fillCard(c, res.Restored)
-		su.syncGroups()
-		su.refreshDirty()
+		su.finishMutation()
 		return true
 	}
 	idx := indexOfCommand(su.cards, id)
@@ -632,8 +637,7 @@ func (su *settingsUI) undoCard(id string) bool {
 	if su.selCmd != nil && su.selCmd.Peek() == id {
 		su.selCmd.Set(res.NextSelectedID)
 	}
-	su.syncGroups()
-	su.refreshDirty()
+	su.finishMutation()
 	return true
 }
 
@@ -745,8 +749,7 @@ func (su *settingsUI) deleteCommandAt(i int) bool {
 	if su.selCmd != nil && su.selCmd.Peek() == id {
 		su.selCmd.Set("")
 	}
-	su.syncGroups()
-	su.refreshDirty()
+	su.finishMutation()
 	return true
 }
 

@@ -328,16 +328,44 @@ func fixDuplicateIDs(s *Settings) bool {
 	return fixed
 }
 
-// NormalizedGroup 复刻 CommandsManager.normalizedGroup：空/纯空白 → nil，否则 trim。
-func NormalizedGroup(raw *string) *string {
+// TrimmedGroup 返回去空白后的分组名，空或 nil 返回 false（避免堆分配）。
+func TrimmedGroup(raw *string) (string, bool) {
 	if raw == nil {
-		return nil
+		return "", false
 	}
 	t := strings.TrimSpace(*raw)
 	if t == "" {
+		return "", false
+	}
+	return t, true
+}
+
+// NormalizedGroup 复刻 CommandsManager.normalizedGroup：空/纯空白 → nil，否则 trim。
+func NormalizedGroup(raw *string) *string {
+	t, ok := TrimmedGroup(raw)
+	if !ok {
 		return nil
 	}
 	return &t
+}
+
+func (c Command) Equal(other Command) bool {
+	return c.ID == other.ID &&
+		c.Name == other.Name &&
+		c.Command == other.Command &&
+		strPtrVal(c.WorkingDirectory) == strPtrVal(other.WorkingDirectory) &&
+		c.Notification == other.Notification &&
+		c.AutoExecute == other.AutoExecute &&
+		strPtrVal(c.Group) == strPtrVal(other.Group) &&
+		c.DirectExecution == other.DirectExecution &&
+		c.Hidden == other.Hidden
+}
+
+func strPtrVal(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // --- 文件读写 ---

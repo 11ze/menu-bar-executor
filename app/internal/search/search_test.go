@@ -1,6 +1,7 @@
 package search
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -136,26 +137,39 @@ func TestUnicodeTextOutsideASCIIAndCJK(t *testing.T) {
 }
 
 func TestPinyinTableInvariants(t *testing.T) {
-	if len(pinyinTable) == 0 {
-		t.Fatal("pinyinTable is empty")
+	ranges := [][2]rune{
+		{0x3400, 0x4DBF},
+		{0x4E00, 0x9FFF},
+		{0xF900, 0xFAFF},
 	}
-	for r, py := range pinyinTable {
-		if !isCJK(r) {
-			t.Errorf("pinyinTable key U+%04X (%q) outside isCJK ranges", r, r)
-		}
-		if py == "" {
-			t.Errorf("pinyinTable key U+%04X has empty pinyin", r)
-		}
-		for i := 0; i < len(py); i++ {
-			b := py[i]
-			if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')) {
-				t.Errorf("pinyinTable[%q] = %q contains non-[a-z0-9] byte %q", r, py, b)
-				break
+	count := 0
+	for _, rg := range ranges {
+		for r := rg[0]; r <= rg[1]; r++ {
+			py := lookupPinyin(r)
+			if py == "" {
+				continue
+			}
+			count++
+			if !isCJK(r) {
+				t.Errorf("lookupPinyin key U+%04X (%q) outside isCJK ranges", r, r)
+			}
+			for i := 0; i < len(py); i++ {
+				b := py[i]
+				if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')) {
+					t.Errorf("lookupPinyin(%q) = %q contains non-[a-z0-9] byte %q", r, py, b)
+					break
+				}
 			}
 		}
 	}
-	if got := pinyinTable['重']; got != "zhong" {
-		t.Errorf("pinyinTable['重'] = %q, want zhong", got)
+	if count != 27166 {
+		t.Fatalf("pinyin entry count = %d, want 27166", count)
+	}
+	if got := lookupPinyin('重'); got != "zhong" {
+		t.Errorf("lookupPinyin('重') = %q, want zhong", got)
+	}
+	if got := lookupPinyin('A'); got != "" {
+		t.Errorf("lookupPinyin('A') = %q, want empty", got)
 	}
 }
 
@@ -216,6 +230,49 @@ func BenchmarkFilterBasic(b *testing.B) {
 		"Git 状态", "Git 拉取", "打开项目目录", "清理构建缓存", "工具：格式化 JSON",
 		"Deploy 生产", "deploy 预发", "显示隐藏文件", "重启 Dock", "Zsh 配置",
 		"启动 Docker 服务", "刷新 DNS 缓存",
+	}
+	q := Prepare("gj")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = Filter(names, q)
+	}
+}
+
+func BenchmarkCompileText(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = compileText("工具：格式化 JSON 与清理构建缓存")
+	}
+}
+
+func BenchmarkRangesDirect(b *testing.B) {
+	q := Prepare("面板")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = q.Ranges("命令面板 面板命令")
+	}
+}
+
+func BenchmarkRangesFuzzy(b *testing.B) {
+	q := Prepare("sxhc")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = q.Ranges("刷新 DNS 缓存")
+	}
+}
+
+func BenchmarkFilter200(b *testing.B) {
+	names := make([]string, 200)
+	base := []string{
+		"Git 状态", "Git 拉取", "打开项目目录", "清理构建缓存", "工具：格式化 JSON",
+		"Deploy 生产", "deploy 预发", "显示隐藏文件", "重启 Dock", "Zsh 配置",
+		"启动 Docker 服务", "刷新 DNS 缓存",
+	}
+	for i := range names {
+		names[i] = fmt.Sprintf("%s %d", base[i%len(base)], i)
 	}
 	q := Prepare("gj")
 	b.ReportAllocs()

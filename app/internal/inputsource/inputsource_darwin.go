@@ -34,6 +34,11 @@ var (
 	tisGetInputSourceProperty   func(src, key uintptr) uintptr
 	tisCopyCurrentKeyboardInput func() uintptr
 	tisSelectInputSource        func(src uintptr) int32
+
+	cfKeyInputSourceID uintptr
+	cfKeyLocalizedName uintptr
+	cfKeyCategory      uintptr
+	cfKeySelectCapable uintptr
 )
 
 func init() {
@@ -56,13 +61,17 @@ func init() {
 	purego.RegisterLibFunc(&tisGetInputSourceProperty, cb, "TISGetInputSourceProperty")
 	purego.RegisterLibFunc(&tisCopyCurrentKeyboardInput, cb, "TISCopyCurrentKeyboardInputSource")
 	purego.RegisterLibFunc(&tisSelectInputSource, cb, "TISSelectInputSource")
+
+	cfKeyInputSourceID = cfstr(keyInputSourceID)
+	cfKeyLocalizedName = cfstr(keyLocalizedName)
+	cfKeyCategory = cfstr(keyCategory)
+	cfKeySelectCapable = cfstr(keySelectCapable)
 }
 
-func goString(s uintptr) string {
+func goStringBuf(s uintptr, buf []byte) string {
 	if s == 0 {
 		return ""
 	}
-	buf := make([]byte, 512)
 	if !cfStringGetCString(s, &buf[0], int64(len(buf)), cfStringEncodingUTF8) {
 		return ""
 	}
@@ -89,9 +98,8 @@ func Current() string {
 		return ""
 	}
 	defer cfRelease(src)
-	key := cfstr(keyInputSourceID)
-	defer cfRelease(key)
-	return goString(tisGetInputSourceProperty(src, key))
+	var buf [512]byte
+	return goStringBuf(tisGetInputSourceProperty(src, cfKeyInputSourceID), buf[:])
 }
 
 // Source 是一个可选输入源。
@@ -110,15 +118,8 @@ func all() []candidate {
 		return nil
 	}
 	defer cfRelease(arr)
-	idKey := cfstr(keyInputSourceID)
-	defer cfRelease(idKey)
-	nameKey := cfstr(keyLocalizedName)
-	defer cfRelease(nameKey)
-	catKey := cfstr(keyCategory)
-	defer cfRelease(catKey)
-	selKey := cfstr(keySelectCapable)
-	defer cfRelease(selKey)
 
+	var buf [512]byte
 	n := cfArrayGetCount(arr)
 	out := make([]candidate, 0, n)
 	for i := int64(0); i < n; i++ {
@@ -127,13 +128,13 @@ func all() []candidate {
 			continue
 		}
 		selectCapable := false
-		if v := tisGetInputSourceProperty(src, selKey); v != 0 && cfBooleanGetValue != nil {
+		if v := tisGetInputSourceProperty(src, cfKeySelectCapable); v != 0 && cfBooleanGetValue != nil {
 			selectCapable = cfBooleanGetValue(v) != 0
 		}
 		out = append(out, candidate{
-			ID:            goString(tisGetInputSourceProperty(src, idKey)),
-			Name:          goString(tisGetInputSourceProperty(src, nameKey)),
-			Category:      goString(tisGetInputSourceProperty(src, catKey)),
+			ID:            goStringBuf(tisGetInputSourceProperty(src, cfKeyInputSourceID), buf[:]),
+			Name:          goStringBuf(tisGetInputSourceProperty(src, cfKeyLocalizedName), buf[:]),
+			Category:      goStringBuf(tisGetInputSourceProperty(src, cfKeyCategory), buf[:]),
 			SelectCapable: selectCapable,
 		})
 	}
@@ -150,16 +151,15 @@ func Select(want string) error {
 		return fmt.Errorf("输入源列表不可用")
 	}
 	defer cfRelease(arr)
-	idKey := cfstr(keyInputSourceID)
-	defer cfRelease(idKey)
 
+	var buf [512]byte
 	n := cfArrayGetCount(arr)
 	for i := int64(0); i < n; i++ {
 		src := cfArrayGetValueAtIndex(arr, i)
 		if src == 0 {
 			continue
 		}
-		if goString(tisGetInputSourceProperty(src, idKey)) != want {
+		if goStringBuf(tisGetInputSourceProperty(src, cfKeyInputSourceID), buf[:]) != want {
 			continue
 		}
 		if err := tisSelectInputSource(src); err != 0 {

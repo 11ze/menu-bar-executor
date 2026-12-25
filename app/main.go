@@ -5,13 +5,14 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"log"
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -73,15 +74,17 @@ type app struct {
 	quitting  atomic.Bool
 	tabToList bool
 
-	settingsPath        string
-	historyPath         string
-	windowStates        *windowStates
-	panelHeight         int
-	panelAutoHeight     bool
-	store               *config.Store
-	settingsUI          *settingsUI
-	previousInputSource string
-	history             *history.Store
+	settingsPath          string
+	historyPath           string
+	windowStates          *windowStates
+	panelHeight           int
+	panelAutoHeight       bool
+	store                 *config.Store
+	settingsUI            *settingsUI
+	previousInputSource   string
+	history               *history.Store
+	watchCancel           context.CancelFunc
+	pendingExternalReload bool
 
 	query   *ui.Signal[string]
 	model   *ui.Signal[palette.Model]
@@ -93,7 +96,9 @@ type app struct {
 	// rebuiltQuery 是上次 rebuild 时用的查询。列表会按「原来顶部那一项」保持
 	// 滚动位置，所以结果集变了要判断是不是用户改了查询：只有查询变了才回到
 	// 第一行，配置重载这类重建不动用户的滚动位置。
-	rebuiltQuery string
+	rebuiltQuery    string
+	rebuiltPrepared search.Prepared
+	showGen         atomic.Uint64
 
 	input ui.Element
 	field *ui.TextInputElement
@@ -180,13 +185,26 @@ func (a *app) ready() {
 	a.loadSettings()
 	a.history = history.Open(a.historyPath)
 	a.reconcileLaunchAtLogin()
-	go runner.LoginEnvironment() // 预热 login shell 环境
+	hasDirect := false
+	paletteResized := false
+	a.store.View(func(st *config.Settings) {
+		paletteResized = st.PaletteResized
+		for i := range st.Commands {
+			if st.Commands[i].DirectExecution {
+				hasDirect = true
+				break
+			}
+		}
+	})
+	if hasDirect {
+		go runner.LoginEnvironment() // 仅在有直接执行命令时预热 login shell 环境
+	}
 
 	// 面板几何（位置+尺寸）归 StateKey 管，这里只给首次启动的默认尺寸。是否
 	// 按内容自适应高度的依据是旧的 paletteResized：拖过尺寸的用户不能被
 	// fitPanelHeight 把高度改回去，没拖过的用户则继续跟着内容长。
 	a.panelHeight = panelHeight
-	a.panelAutoHeight = !a.store.Current().PaletteResized
+	a.panelAutoHeight = !paletteResized
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:        appName,
 		Panel:        true,
@@ -225,7 +243,9 @@ func (a *app) ready() {
 
 	a.setUpTray()
 	a.registerShortcut()
-	go a.watchSettings()
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	a.watchCancel = watchCancel
+	go a.watchSettings(watchCtx)
 	a.migrateUpdatePreferences()
 	// 菜单栏应用没有窗口：得自己告诉 updater 这次启动是好的，
 	// 否则它会把刚装上的新版当成崩溃回滚。有窗口的应用靠首帧确认。
@@ -243,9 +263,7 @@ func (a *app) loadSettings() {
 }
 
 func modelEqual(x, y palette.Model) bool {
-	return x.SelectedIndex == y.SelectedIndex && slices.EqualFunc(x.Items, y.Items, func(a, b palette.Item) bool {
-		return itemKey(a) == itemKey(b)
-	})
+	return x.SelectedIndex == y.SelectedIndex && itemsEqual(x.Items, y.Items)
 }
 
 // rebuild 按当前查询重建列表模型。
@@ -256,14 +274,21 @@ func (a *app) rebuild() {
 	// 查询没变的重建（配置重载、命令库保存）不动用户的滚动位置。
 	queryChanged := q != a.rebuiltQuery
 	a.rebuiltQuery = q
+	prepared := search.Prepare(q)
+	a.rebuiltPrepared = prepared
 
-	st := a.store.Current()
-	match := search.Prepare(q).Matches
-	visibility := palette.GroupVisibility{
-		HiddenGroups:  st.HiddenGroups,
-		HideUngrouped: st.HideUngrouped,
+	var match func(string) bool
+	if !prepared.Empty() {
+		match = prepared.Matches
 	}
-	m := palette.Derive(st.Commands, match, st.GroupOrder, visibility, 0)
+	var m palette.Model
+	a.store.View(func(st *config.Settings) {
+		visibility := palette.GroupVisibility{
+			HiddenGroups:  st.HiddenGroups,
+			HideUngrouped: st.HideUngrouped,
+		}
+		m = palette.Derive(st.Commands, match, st.GroupOrder, visibility, 0)
+	})
 	a.model.Set(m)
 	a.sel.Set(selectedKey(m))
 	if queryChanged && a.list != nil {
@@ -342,7 +367,12 @@ func (a *app) view() {
 		return s.Attr{}
 	}))
 
-	ui.WatchFunc(a.query.Get, func(string, string) { a.rebuild() }, func(x, y string) bool { return x == y })
+	ui.WatchFunc(a.query.Get, func(cur, _ string) {
+		if cur == a.rebuiltQuery {
+			return
+		}
+		a.rebuild()
+	}, func(x, y string) bool { return x == y })
 
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if a.query.Peek() != "" {
@@ -397,7 +427,7 @@ func (a *app) view() {
 		})
 	}
 
-	copiedID := ui.NewSignal("")
+	env := newRowEnv(a, c)
 	// 分类行不走粘性段头（避免在液态玻璃上叠出实底横条）：列表获焦后用方向键
 	// 走到 "h:..." 时按移动方向自动越过分组头，走到普通命令行时同步 model 选中下标。
 	ui.Watch(a.sel.Get, func(cur, _ string) {
@@ -469,8 +499,9 @@ func (a *app) view() {
 			// 空态挤到底部；所以结果为空时把它整个摘下来，让空态独占并居中。
 			ui.Show(func() bool { return len(items.Get()) > 0 }, func() {
 				a.list = ui.List(items, itemKey, func(it palette.Item, r ui.ListRow) {
-					a.row(it, r, copiedID)
+					a.row(it, r, env)
 				}).
+					EstimatedRowHeight(40).
 					Select(a.sel).
 					KeepAccent().
 					SelectionColor(s.Transparent).
@@ -494,7 +525,10 @@ func (a *app) view() {
 // emptyState 对应旧版三种空态：有搜索词 / 全部隐藏 / 还没有命令。
 func (a *app) emptyState() {
 	searching := strings.TrimSpace(a.query.Peek()) != ""
-	hasAny := len(a.store.Current().Commands) > 0
+	hasAny := false
+	a.store.View(func(st *config.Settings) {
+		hasAny = len(st.Commands) > 0
+	})
 	allHidden := !searching && hasAny
 	icon := iconTerminal
 	title, desc, action := "还没有命令", "添加一条常用命令，随时呼出执行。", "添加命令"
@@ -539,12 +573,19 @@ func (a *app) nameRuns(commandName string, selected func() bool) {
 		}
 		return name
 	})
-	q := strings.TrimSpace(a.query.Peek())
-	if q == "" {
+	q := a.query.Peek()
+	trimmed := strings.TrimSpace(q)
+	if trimmed == "" {
 		ui.Text(commandName).Style(base)
 		return
 	}
-	ranges := search.Prepare(q).Ranges(commandName)
+	var prepared search.Prepared
+	if q == a.rebuiltQuery {
+		prepared = a.rebuiltPrepared
+	} else {
+		prepared = search.Prepare(trimmed)
+	}
+	ranges := prepared.Ranges(commandName)
 	runes := []rune(commandName)
 	if len(ranges) == 0 || len(runes) == 0 {
 		ui.Text(commandName).Style(base)
@@ -574,16 +615,56 @@ func (a *app) nameRuns(commandName string, selected func() bool) {
 	})
 }
 
-func (a *app) row(it palette.Item, r ui.ListRow, copiedID *ui.Signal[string]) {
-	c := ui.Current()
-	if !it.IsCommand() {
-		isFirst := func() bool {
-			items := a.model.Get().Items
-			return len(items) > 0 && !items[0].IsCommand() && items[0].Header == it.Header
+type autoEntry struct {
+	sig  *ui.Signal[autoState]
+	refs int
+}
+
+type rowEnv struct {
+	copiedID    *ui.Signal[string]
+	copiedSel   *ui.Selector[string]
+	cmdHeld     *ui.Memo[bool]
+	autoEntries map[string]*autoEntry
+	autoSource  *ui.Signal[map[string]autoState]
+}
+
+func newRowEnv(a *app, c *ui.Context) *rowEnv {
+	copiedID := ui.NewSignal("")
+	env := &rowEnv{
+		copiedID:    copiedID,
+		copiedSel:   ui.NewSelector(copiedID),
+		cmdHeld:     ui.NewMemo(func() bool { return c.Modifiers()&ui.Cmd != 0 }),
+		autoEntries: map[string]*autoEntry{},
+		autoSource:  a.auto,
+	}
+	ui.WatchFunc(a.auto.Get, func(cur, _ map[string]autoState) {
+		for id, ent := range env.autoEntries {
+			ent.sig.Set(cur[id])
 		}
+	}, maps.Equal)
+	return env
+}
+
+func (e *rowEnv) acquireAuto(id string) (*ui.Signal[autoState], func()) {
+	ent := e.autoEntries[id]
+	if ent == nil {
+		ent = &autoEntry{sig: ui.NewSignal(e.autoSource.Peek()[id])}
+		e.autoEntries[id] = ent
+	}
+	ent.refs++
+	return ent.sig, func() {
+		ent.refs--
+		if ent.refs <= 0 && e.autoEntries[id] == ent {
+			delete(e.autoEntries, id)
+		}
+	}
+}
+
+func (a *app) row(it palette.Item, r ui.ListRow, env *rowEnv) {
+	if !it.IsCommand() {
 		// 分类行背景完全透明，点击由内层空回调配合 KeepFocus 吸收，不抢搜索框焦点也不改列表选中。
 		ui.Row().KeepFocus().OnClick(func() {}).Style(s.Dynamic(func() s.Attr {
-			if isFirst() {
+			if r.Index() == 0 {
 				return groupHeaderFirst
 			}
 			return groupHeaderRow
@@ -593,6 +674,8 @@ func (a *app) row(it palette.Item, r ui.ListRow, copiedID *ui.Signal[string]) {
 		return
 	}
 	cmd := it.Command
+	autoSig, releaseAuto := env.acquireAuto(cmd.ID)
+	ui.OnCleanup(releaseAuto)
 	hovered := ui.NewSignal(false)
 	ui.Row().Style(s.Dynamic(func() s.Attr {
 		if r.Selected() {
@@ -613,9 +696,8 @@ func (a *app) row(it palette.Item, r ui.ListRow, copiedID *ui.Signal[string]) {
 		})
 		ui.Spacer()
 		ui.Row().Style(rowRight).Children(func() {
-			// 状态是命令开始执行之后才有的：行早就挂好了，所以这里必须用
-			// 响应式的 ui.Show 自己挂上/收起，每次读状态都重新取。
-			stateOf := func() autoState { return a.auto.Get()[cmd.ID] }
+			// 每行订阅自己 ID 的信号，单条状态更新不再唤醒整个列表。
+			stateOf := autoSig.Get
 			themeOf := func() statusPillTheme { return pillThemeFor(stateOf().Failed) }
 			ui.Show(func() bool {
 				st := stateOf()
@@ -628,22 +710,22 @@ func (a *app) row(it palette.Item, r ui.ListRow, copiedID *ui.Signal[string]) {
 					})
 				}, func() {
 					ui.Show(func() bool { return stateOf().Full != "" }, func() {
-						copied := func() bool { return copiedID.Get() == cmd.ID }
+						copied := func() bool { return env.copiedSel.Is(cmd.ID) }
 						iconStyle := s.Dynamic(func() s.Attr { return themeOf().icon })
 						// KeepFocus 让点击复制不抢走搜索框焦点，按回车仍执行选中命令。
 						ui.ButtonBase().Label("复制输出").KeepFocus().Style(s.Dynamic(func() s.Attr {
 							return themeOf().pill
 						})).OnClick(func() {
-							st := stateOf()
+							st := autoSig.Peek()
 							if st.Full == "" {
 								return
 							}
 							a.sys.copyToClipboard(st.Full)
-							copiedID.Set(cmd.ID)
+							env.copiedID.Set(cmd.ID)
 							a.sys.afterFunc(1500*time.Millisecond, func() {
 								a.onMain(func() {
-									if copiedID.Peek() == cmd.ID {
-										copiedID.Set("")
+									if env.copiedID.Peek() == cmd.ID {
+										env.copiedID.Set("")
 									}
 								})
 							})
@@ -670,21 +752,23 @@ func (a *app) row(it palette.Item, r ui.ListRow, copiedID *ui.Signal[string]) {
 				})
 			})
 			// ⌘ 角标要跟着修饰键出现/收起：仅在按住 ⌘ 且编号在 1–9 内时显示。
-			ui.Show(func() bool { return c.Modifiers()&ui.Cmd != 0 && it.DisplayIndex <= 9 }, func() {
-				ui.Box().Style(s.Dynamic(func() s.Attr {
-					if r.Selected() {
-						return badgeBoxSelected
-					}
-					return badgeBox
-				})).Children(func() {
-					ui.Text(fmt.Sprintf("⌘%d", it.DisplayIndex)).Style(s.Dynamic(func() s.Attr {
+			if it.DisplayIndex <= 9 {
+				ui.Show(env.cmdHeld.Get, func() {
+					ui.Box().Style(s.Dynamic(func() s.Attr {
 						if r.Selected() {
-							return badgeSelected
+							return badgeBoxSelected
 						}
-						return badge
-					}))
+						return badgeBox
+					})).Children(func() {
+						ui.Text(fmt.Sprintf("⌘%d", it.DisplayIndex)).Style(s.Dynamic(func() s.Attr {
+							if r.Selected() {
+								return badgeSelected
+							}
+							return badge
+						}))
+					})
 				})
-			})
+			}
 		})
 	})
 }
@@ -799,16 +883,23 @@ func historyIDFromNotification(id string) (string, bool) {
 func (a *app) runAutoCommands(gen uint64) {
 	a.cancelAutoCommands()
 	items := a.model.Peek().Items
-	a.auto.Set(map[string]autoState{})
+	var autoCmds []*config.Command
 	for _, it := range items {
-		if !it.IsCommand() || !it.Command.AutoExecute {
-			continue
+		if it.IsCommand() && it.Command.AutoExecute {
+			autoCmds = append(autoCmds, it.Command)
 		}
-		cmd := it.Command
+	}
+	if len(autoCmds) == 0 {
+		a.auto.Set(map[string]autoState{})
+		return
+	}
+	next := make(map[string]autoState, len(autoCmds))
+	for _, cmd := range autoCmds {
+		next[cmd.ID] = autoState{Loading: true}
+	}
+	a.auto.Set(next)
+	for _, cmd := range autoCmds {
 		id := cmd.ID
-		next := maps.Clone(a.auto.Peek())
-		next[id] = autoState{Loading: true}
-		a.auto.Set(next)
 		handle := a.sys.runCommand(runnerCommandFor(cmd), func(o runner.Outcome) {
 			a.onMain(func() {
 				if a.autoGen != gen {
@@ -818,9 +909,9 @@ func (a *app) runAutoCommands(gen uint64) {
 				if _, ok := current[id]; !ok {
 					return
 				}
-				next := maps.Clone(current)
-				next[id] = autoStateFor(o)
-				a.auto.Set(next)
+				updated := maps.Clone(current)
+				updated[id] = autoStateFor(o)
+				a.auto.Set(updated)
 			})
 		})
 		a.handles[id] = handle
@@ -861,12 +952,17 @@ func (a *app) isPanelVisible() bool {
 func (a *app) show() {
 	start := time.Now()
 	a.reloadSettingsIfChanged()
+	a.rebuiltQuery = ""
 	a.query.Set("")
 	a.rebuild()
+	if a.list != nil {
+		a.list.ScrollTo(0, 0)
+	}
 	a.auto.Set(map[string]autoState{})
 	a.cancelAutoCommands()
 	a.autoGen++
 	gen := a.autoGen
+	focusGen := a.showGen.Add(1)
 	a.switchInputSource()
 	if a.panel != nil {
 		a.panel.Show()
@@ -874,7 +970,11 @@ func (a *app) show() {
 	}
 	a.focusInput()
 	for _, delay := range []time.Duration{120 * time.Millisecond, 400 * time.Millisecond} {
-		a.sys.afterFunc(delay, func() { a.onMain(a.focusInput) })
+		a.sys.afterFunc(delay, func() {
+			if a.showGen.Load() == focusGen {
+				a.onMain(a.focusInput)
+			}
+		})
 	}
 	a.sys.afterFunc(30*time.Millisecond, func() {
 		a.onMain(func() {
@@ -887,11 +987,15 @@ func (a *app) show() {
 }
 
 func (a *app) switchInputSource() {
-	st := a.store.Current()
-	if st.DefaultInputSource == nil || *st.DefaultInputSource == "" {
+	want := ""
+	a.store.View(func(st *config.Settings) {
+		if st.DefaultInputSource != nil {
+			want = *st.DefaultInputSource
+		}
+	})
+	if want == "" {
 		return
 	}
-	want := *st.DefaultInputSource
 	cur := a.sys.inputSourceCurrent()
 	if cur == want {
 		return
@@ -899,7 +1003,7 @@ func (a *app) switchInputSource() {
 	if a.previousInputSource == "" {
 		a.previousInputSource = cur
 	}
-	a.selectInputSource(want, "切换")
+	a.applyInputSource(want, "切换")
 }
 
 func (a *app) applyInputSourceRestore(prev string) {
@@ -909,13 +1013,13 @@ func (a *app) applyInputSourceRestore(prev string) {
 		}
 		return
 	}
-	a.selectInputSource(prev, "恢复")
-}
-
-func (a *app) selectInputSource(id, action string) {
-	if a.sys.inputSourceCurrent() == id {
+	if a.sys.inputSourceCurrent() == prev {
 		return
 	}
+	a.applyInputSource(prev, "恢复")
+}
+
+func (a *app) applyInputSource(id, action string) {
 	if err := a.sys.inputSourceSelect(id); err != nil {
 		log.Printf("%s输入法失败: %v", action, err)
 	}
@@ -939,6 +1043,7 @@ func (a *app) hide() {
 	if !a.isPanelVisible() {
 		return
 	}
+	a.showGen.Add(1)
 	a.autoGen++
 	a.cancelAutoCommands()
 	if a.windowStates != nil {
@@ -959,7 +1064,11 @@ func (a *app) hide() {
 }
 
 func (a *app) setPanelResized(resized bool) {
-	if a.store.Current().PaletteResized == resized || a.store.Err() != nil {
+	already := false
+	a.store.View(func(st *config.Settings) {
+		already = st.PaletteResized == resized
+	})
+	if already || a.store.Err() != nil {
 		return
 	}
 	a.reloadSettingsIfChanged()
@@ -993,29 +1102,87 @@ func (a *app) updateSettings(fn func(*config.Settings)) (config.Settings, error)
 	})
 }
 
-// 后台 goroutine 只做 mtime 检测，实际重载与 UI 信号刷新统一交回主线程执行。
-func (a *app) watchSettings() {
-	t := time.NewTicker(300 * time.Millisecond)
-	defer t.Stop()
-	for range t.C {
-		if a.quitting.Load() {
-			return
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (a *app) reloadIfDiskChanged() {
+	if a.store.DiskChanged() {
+		a.onMain(a.reloadFromDisk)
+	}
+}
+
+func (a *app) consumeSettingsEvents(ctx context.Context, events <-chan struct{}, watchedTarget string) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case _, ok := <-events:
+			if !ok {
+				return false
+			}
+			a.reloadIfDiskChanged()
+			if config.ResolveTarget(a.settingsPath) != watchedTarget {
+				return true
+			}
 		}
-		if !a.store.DiskChanged() {
+	}
+}
+
+// 优先用系统事件监听 settings.json 变更（空闲零唤醒）；监听不可用时回退 5 秒轮询。
+func (a *app) watchSettings(ctx context.Context) {
+	loggedFallback := false
+	for !a.quitting.Load() && ctx.Err() == nil {
+		watchedTarget := config.ResolveTarget(a.settingsPath)
+		events, stop, err := a.sys.watchSettingsFile(ctx, a.settingsPath)
+		if err != nil {
+			if !loggedFallback {
+				log.Printf("文件监听不可用，降级轮询: %v", err)
+				loggedFallback = true
+			}
+			if !sleepCtx(ctx, 5*time.Second) {
+				return
+			}
+			a.reloadIfDiskChanged()
 			continue
 		}
-		a.onMain(a.reloadFromDisk)
+		loggedFallback = false
+		a.reloadIfDiskChanged()
+		rearmNow := a.consumeSettingsEvents(ctx, events, watchedTarget)
+		stop()
+		if a.quitting.Load() || ctx.Err() != nil {
+			return
+		}
+		if !rearmNow && !sleepCtx(ctx, time.Second) {
+			return
+		}
+	}
+}
+
+func (a *app) flushPendingExternalReload() {
+	if a.pendingExternalReload {
+		a.reloadFromDisk()
 	}
 }
 
 func (a *app) reloadFromDisk() {
 	if !a.store.DiskChanged() {
+		a.pendingExternalReload = false
 		return
 	}
-	// 命令库里有未保存的编辑时不覆盖，保存/取消后下一次 tick 再重载。
+	// 命令库里有未保存的编辑时不覆盖，保存/撤销后立即补跑重载。
 	if su := a.settingsUI; a.sys.settingsWindowVisible(su) && su.dirty() {
+		a.pendingExternalReload = true
 		return
 	}
+	a.pendingExternalReload = false
 	reloaded, err := a.store.ReloadIfChanged()
 	if err != nil {
 		log.Printf("配置加载失败: %v", err)
@@ -1078,6 +1245,9 @@ func (a *app) setUpTray() {
 		tray.PopUpMenu()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		if a.watchCancel != nil {
+			a.watchCancel()
+		}
 		if a.tray != nil {
 			a.tray.Destroy()
 		}
@@ -1101,7 +1271,11 @@ func (a *app) trayMenu() *mygo.Menu {
 
 func (a *app) reconcileLaunchAtLogin() {
 	actual := a.sys.openAtLogin()
-	if a.store.Current().LaunchAtLogin == actual {
+	same := false
+	a.store.View(func(st *config.Settings) {
+		same = st.LaunchAtLogin == actual
+	})
+	if same {
 		return
 	}
 	if _, err := a.updateSettings(func(st *config.Settings) {
@@ -1136,33 +1310,57 @@ func deref(s *string) string {
 // 命令改名/改内容/换分组后 key 不变，行不会重画（自动重载就会显示旧名字）。
 // 所以把展示内容也编进去，内容一变就等于换了一行。
 func itemKey(it palette.Item) string {
-	if it.IsCommand() {
-		c := it.Command
-		group := ""
-		if c.Group != nil {
-			group = *c.Group
-		}
-		return fmt.Sprintf("c:%s|%s|%s|%s|%t|%t|%t|%t|%d",
-			c.ID, c.Name, c.Command, group, c.Notification, c.AutoExecute, c.DirectExecution, c.Hidden, it.DisplayIndex)
+	if !it.IsCommand() {
+		return "h:" + it.Header
 	}
-	return "h:" + it.Header
+	c := it.Command
+	group := deref(c.Group)
+	var b strings.Builder
+	b.Grow(len(c.ID) + len(c.Name) + len(c.Command) + len(group) + 32)
+	b.WriteString("c:")
+	b.WriteString(c.ID)
+	b.WriteByte('|')
+	b.WriteString(c.Name)
+	b.WriteByte('|')
+	b.WriteString(c.Command)
+	b.WriteByte('|')
+	b.WriteString(group)
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatBool(c.Notification))
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatBool(c.AutoExecute))
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatBool(c.DirectExecution))
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatBool(c.Hidden))
+	b.WriteByte('|')
+	b.WriteString(strconv.Itoa(it.DisplayIndex))
+	return b.String()
 }
 
 func itemsEqual(x, y []palette.Item) bool {
-	// 只比 itemKey 会漏掉「命令改名/改分组/改选项」这类同 ID 变化，
-	// 自动重载后列表会继续显示旧名字。这里连带命令内容一起比。
-	return slices.EqualFunc(x, y, func(a, b palette.Item) bool {
-		if itemKey(a) != itemKey(b) || a.DisplayIndex != b.DisplayIndex {
-			return false
-		}
-		if a.IsCommand() != b.IsCommand() {
+	if len(x) != len(y) {
+		return false
+	}
+	if len(x) == 0 || &x[0] == &y[0] {
+		return true
+	}
+	for i := range x {
+		a, b := x[i], y[i]
+		if a.DisplayIndex != b.DisplayIndex || a.IsCommand() != b.IsCommand() {
 			return false
 		}
 		if !a.IsCommand() {
-			return a.Header == b.Header
+			if a.Header != b.Header {
+				return false
+			}
+			continue
 		}
-		return *a.Command == *b.Command
-	})
+		if a.Command != b.Command && !a.Command.Equal(*b.Command) {
+			return false
+		}
+	}
+	return true
 }
 
 func truncateRunes(s string, limit int) string {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -213,5 +214,75 @@ func TestStoreCurrentReturnsDeepCopy(t *testing.T) {
 	fresh := st.Current()
 	if fresh.Commands[0].Name != "A" || *fresh.Commands[0].Group != "Ops" || fresh.GroupOrder[0] != "Ops" {
 		t.Fatalf("Store state mutated via returned snapshot: %+v", fresh)
+	}
+}
+
+func TestStoreViewLockFreeAndTracksUpdates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	st := OpenStore(path)
+	var seen int
+	st.View(func(s *Settings) {
+		seen = len(s.Commands)
+	})
+	if seen != 0 {
+		t.Fatalf("expected 0 commands, got %d", seen)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			_, _ = st.Update(func(s *Settings) error {
+				s.Commands = append(s.Commands, NewCommand("Cmd", "echo hi"))
+				return nil
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		prev := 0
+		for i := 0; i < 500; i++ {
+			st.View(func(s *Settings) {
+				if len(s.Commands) < prev {
+					t.Errorf("command count went backwards: %d < %d", len(s.Commands), prev)
+				}
+				prev = len(s.Commands)
+			})
+		}
+	}()
+	wg.Wait()
+
+	var final int
+	st.View(func(s *Settings) {
+		final = len(s.Commands)
+	})
+	if final != 50 {
+		t.Fatalf("expected 50 commands, got %d", final)
+	}
+}
+
+func BenchmarkStoreView(b *testing.B) {
+	st := NewStore(filepath.Join(b.TempDir(), "settings.json"), Settings{
+		Commands: make([]Command, 26),
+	})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		st.View(func(s *Settings) {
+			_ = len(s.Commands)
+		})
+	}
+}
+
+func BenchmarkStoreCurrent(b *testing.B) {
+	st := NewStore(filepath.Join(b.TempDir(), "settings.json"), Settings{
+		Commands: make([]Command, 26),
+	})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		s := st.Current()
+		_ = len(s.Commands)
 	}
 }

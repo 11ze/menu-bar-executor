@@ -41,27 +41,33 @@ type Outcome struct {
 }
 
 var (
-	envOnce   sync.Mutex
-	loginEnv  map[string]string
-	pathDirs  []string
-	exeCache  = map[string]string{}
-	envLoaded bool
+	envOnce       sync.Mutex
+	loginEnv      map[string]string
+	loginEnvSlice []string
+	pathDirs      []string
+	exeCache      = map[string]string{}
+	envLoaded     bool
 )
 
 // ResetEnvironmentCache 仅测试使用。
 func ResetEnvironmentCache() {
 	envOnce.Lock()
 	defer envOnce.Unlock()
-	loginEnv, pathDirs, envLoaded = nil, nil, false
+	loginEnv, loginEnvSlice, pathDirs, envLoaded = nil, nil, nil, false
 	exeCache = map[string]string{}
 }
 
 // LoginEnvironment 懒加载 login shell 环境（`/bin/zsh -l -c /usr/bin/env -0`），缓存。
 func LoginEnvironment() map[string]string {
+	env, _ := loginEnvironmentWithSlice()
+	return env
+}
+
+func loginEnvironmentWithSlice() (map[string]string, []string) {
 	envOnce.Lock()
 	defer envOnce.Unlock()
 	if envLoaded {
-		return loginEnv
+		return loginEnv, loginEnvSlice
 	}
 	envLoaded = true
 	captured := captureLoginEnvironment()
@@ -74,6 +80,7 @@ func LoginEnvironment() map[string]string {
 		}
 	}
 	loginEnv = captured
+	loginEnvSlice = envSlice(captured)
 	pathDirs = nil
 	if p, ok := captured["PATH"]; ok {
 		for _, d := range strings.Split(p, ":") {
@@ -83,7 +90,7 @@ func LoginEnvironment() map[string]string {
 		}
 	}
 	exeCache = map[string]string{}
-	return loginEnv
+	return loginEnv, loginEnvSlice
 }
 
 // loginEnvTimeout 限制抓 login shell 环境的时间：.zshenv/.zprofile 里有交互等待或
@@ -160,7 +167,7 @@ func isExecutable(path string) bool {
 	return info.Mode().Perm()&0o111 != 0
 }
 
-var shellMeta = map[byte]bool{
+var shellMeta = [256]bool{
 	'|': true, '&': true, ';': true, '<': true, '>': true, '(': true, ')': true,
 	'$': true, '`': true, '"': true, '\'': true, '\\': true, '*': true, '?': true,
 	'[': true, ']': true, '~': true, '#': true, '=': true, '%': true, '!': true,
@@ -255,7 +262,7 @@ func Run(c Command, completion func(Outcome)) *Handle {
 		c.MaxOutputBytes = DefaultMaxOutputBytes
 	}
 	timeout := c.Timeout
-	cmd, directEnv := build(c)
+	cmd, directEnvSlice := build(c)
 	handle := &Handle{cmd: cmd, completion: completion}
 
 	buf := &limitBuffer{limit: c.MaxOutputBytes}
@@ -267,8 +274,8 @@ func Run(c Command, completion func(Outcome)) *Handle {
 	// （表现为「执行超时」）。setsid 之后没有控制终端，交互 shell 不再抢前台；
 	// 它同时是会话组长和进程组长，killGroup 的 kill(-pid) 照样能清干净子孙进程。
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if directEnv != nil {
-		cmd.Env = envSlice(directEnv)
+	if directEnvSlice != nil {
+		cmd.Env = directEnvSlice
 	}
 	if c.WorkingDirectory != "" {
 		dir := expandTilde(c.WorkingDirectory)
@@ -351,13 +358,13 @@ func finish(h *Handle, cb func()) {
 	cb()
 }
 
-func build(c Command) (*exec.Cmd, map[string]string) {
+func build(c Command) (*exec.Cmd, []string) {
 	if c.DirectExecution {
-		env := LoginEnvironment()
+		env, slice := loginEnvironmentWithSlice()
 		if path, args, ok := DirectPlan(c.Command, env); ok {
-			return exec.Command(path, args...), env
+			return exec.Command(path, args...), slice
 		}
-		return exec.Command("/bin/zsh", ShellArgs(c.Command, true)...), env
+		return exec.Command("/bin/zsh", ShellArgs(c.Command, true)...), slice
 	}
 	return exec.Command("/bin/zsh", ShellArgs(c.Command, false)...), nil
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 )
 
 var ErrBrokenSettings = errors.New("配置文件无法解析，已停止写回以保护原文件")
@@ -12,6 +13,7 @@ type Store struct {
 	mu      sync.Mutex
 	path    string
 	current Settings
+	snap    atomic.Pointer[Settings]
 	loadErr error
 	modNano int64
 }
@@ -27,6 +29,7 @@ func NewStore(path string, initial Settings) *Store {
 		path:    path,
 		current: CloneSettings(initial),
 	}
+	s.storeSnapLocked()
 	s.recordModLocked()
 	return s
 }
@@ -35,6 +38,11 @@ func (s *Store) Current() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return CloneSettings(s.current)
+}
+
+// View 借用只读快照避免深拷贝，调用方不得修改传入的 Settings。
+func (s *Store) View(fn func(*Settings)) {
+	fn(s.snap.Load())
 }
 
 func (s *Store) Err() error {
@@ -111,6 +119,7 @@ func (s *Store) reloadLocked() {
 		s.current = loaded
 		s.loadErr = nil
 	}
+	s.storeSnapLocked()
 	s.recordModLocked()
 }
 
@@ -119,8 +128,14 @@ func (s *Store) commitLocked(next Settings) error {
 		return err
 	}
 	s.current = next
+	s.storeSnapLocked()
 	s.recordModLocked()
 	return nil
+}
+
+func (s *Store) storeSnapLocked() {
+	cloned := CloneSettings(s.current)
+	s.snap.Store(&cloned)
 }
 
 func (s *Store) recordModLocked() {

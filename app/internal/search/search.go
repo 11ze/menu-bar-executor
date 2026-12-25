@@ -120,10 +120,10 @@ func Filter(names []string, q Prepared) []int {
 // Token is one compiled rune of a name.
 type Token struct {
 	Lit       byte   // lowercase ASCII byte, 0 for CJK/other
-	Pinyin    []byte // pinyin bytes, CJK only
+	Rune      rune   // single lowercase non-ASCII rune, 0 otherwise
+	Pinyin    string // pinyin bytes, CJK only (slices into static pinyinData)
 	Boundary  bool   // token starts a word (separator / uppercase / CJK with pinyin)
-	Lower     []byte // lowercased UTF-8 bytes of this token
-	LowerRune []rune // lowercased runes, non-ASCII tokens only
+	LowerRune []rune // lowercased runes, multi-rune non-ASCII expansions only
 	Start     int    // rune index, inclusive
 	End       int    // rune index, exclusive
 }
@@ -198,6 +198,7 @@ func compileText(text string) *CompiledText {
 	c := &CompiledText{
 		text:            text,
 		lowerUTF8:       make([]byte, 0, len(text)),
+		tokens:          make([]Token, 0, utf8.RuneCountInString(text)),
 		onlyASCIIAndCJK: true,
 	}
 	prevWasSeparator := true
@@ -213,7 +214,6 @@ func compileText(text string) *CompiledText {
 				lowerByte = raw + 32
 			}
 			tok.Lit = lowerByte
-			tok.Lower = []byte{lowerByte}
 			c.lowerUTF8 = append(c.lowerUTF8, lowerByte)
 
 			bit := asciiBit(lowerByte)
@@ -232,14 +232,17 @@ func compileText(text string) *CompiledText {
 			if isCJKChar {
 				c.lowerUTF8 = utf8.AppendRune(c.lowerUTF8, r)
 				c.nonASCIIMask |= nonASCIIBit(r)
-				tok.Lower = utf8.AppendRune(nil, r)
-				tok.LowerRune = []rune{r}
+				tok.Rune = r
 			} else {
 				lowerStr := strings.ToLower(string(r))
 				c.lowerUTF8 = append(c.lowerUTF8, lowerStr...)
-				tok.Lower = []byte(lowerStr)
-				tok.LowerRune = []rune(lowerStr)
-				for _, lc := range tok.LowerRune {
+				lr := []rune(lowerStr)
+				if len(lr) == 1 {
+					tok.Rune = lr[0]
+				} else {
+					tok.LowerRune = lr
+				}
+				for _, lc := range lr {
 					if lc < utf8.RuneSelf {
 						bit := asciiBit(byte(lc))
 						c.literalASCIIMask |= bit
@@ -252,12 +255,10 @@ func compileText(text string) *CompiledText {
 
 			tok.Lit = 0
 			if isCJKChar {
-				if py, ok := pinyinTable[r]; ok && py != "" {
-					tok.Pinyin = []byte(py)
-				}
+				tok.Pinyin = lookupPinyin(r)
 			}
-			for _, pb := range tok.Pinyin {
-				c.allASCIIMask |= asciiBit(pb)
+			for i := 0; i < len(tok.Pinyin); i++ {
+				c.allASCIIMask |= asciiBit(tok.Pinyin[i])
 			}
 			tok.Boundary = prevWasSeparator || len(tok.Pinyin) > 0 || unicode.IsUpper(r)
 			prevWasSeparator = unicode.IsSpace(r)
@@ -391,6 +392,10 @@ func canFuzzyMatchGeneralBitset(c *CompiledText, queryChars []rune) bool {
 				if queryChars[j] < utf8.RuneSelf && byte(queryChars[j]) == t.Lit {
 					next |= uint64(1) << uint(j+1)
 				}
+			} else if t.Rune != 0 {
+				if queryChars[j] == t.Rune {
+					next |= uint64(1) << uint(j+1)
+				}
 			} else if lr := t.LowerRune; len(lr) > 0 && rem >= len(lr) {
 				ok := true
 				for k, lc := range lr {
@@ -438,20 +443,13 @@ func directRanges(c *CompiledText, needle []byte) [][2]int {
 		return nil
 	}
 
-	// Map UTF-8 byte offsets to rune indices. Only called for ASCII+CJK text,
-	// where lowerUTF8 and text have identical byte layout.
-	byteToRune := make(map[int]int, len(c.tokens)+1)
-	offset := 0
-	runeIndex := 0
-	for _, r := range c.text {
-		byteToRune[offset] = runeIndex
-		offset += utf8.RuneLen(r)
-		runeIndex++
-	}
-	byteToRune[offset] = runeIndex
-
+	// Only called for ASCII+CJK text, where lowerUTF8 and text have identical
+	// UTF-8 byte layout, so we count runes incrementally with zero map allocations.
+	needleRunes := utf8.RuneCount(needle)
 	var ranges [][2]int
 	pos := 0
+	prevByte := 0
+	prevRune := 0
 	limit := n - m
 	for pos <= limit {
 		rel := bytes.Index(c.lowerUTF8[pos:], needle)
@@ -460,11 +458,11 @@ func directRanges(c *CompiledText, needle []byte) [][2]int {
 		}
 		start := pos + rel
 		end := start + m
-		startRune, okStart := byteToRune[start]
-		endRune, okEnd := byteToRune[end]
-		if okStart && okEnd {
-			ranges = append(ranges, [2]int{startRune, endRune})
-		}
+		startRune := prevRune + utf8.RuneCount(c.lowerUTF8[prevByte:start])
+		endRune := startRune + needleRunes
+		ranges = append(ranges, [2]int{startRune, endRune})
+		prevByte = end
+		prevRune = endRune
 		pos = end
 	}
 	return ranges
@@ -542,8 +540,17 @@ func fuzzyRanges(c *CompiledText, q Prepared) [][2]int {
 	strideI := (m + 1) * strideJ
 	total := (n + 1) * strideI
 
-	dp := make([]int, total)
-	choice := make([]int16, total)
+	var dpStack [512]int
+	var choiceStack [512]int16
+	var dp []int
+	var choice []int16
+	if total <= len(dpStack) {
+		dp = dpStack[:total]
+		choice = choiceStack[:total]
+	} else {
+		dp = make([]int, total)
+		choice = make([]int16, total)
+	}
 	for i := range dp {
 		dp[i] = impossibleScore
 	}
@@ -592,6 +599,10 @@ func fuzzyRanges(c *CompiledText, q Prepared) [][2]int {
 				qc := q.queryChars
 				if lit != 0 {
 					if qc[j] < utf8.RuneSelf && byte(qc[j]) == lit {
+						litLen = 1
+					}
+				} else if t.Rune != 0 {
+					if qc[j] == t.Rune {
 						litLen = 1
 					}
 				} else if lr := t.LowerRune; len(lr) > 0 && remaining >= len(lr) {

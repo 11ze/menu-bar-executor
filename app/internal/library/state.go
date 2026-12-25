@@ -29,8 +29,10 @@ type MoveResult struct {
 // State 持有已提交基线与草稿列表，通过增量 UpdateFunc 只写回命令库负责的字段，
 // 避免覆盖外部更新的 PaletteResized 等配置，并保证未保存草稿不随局部操作落盘。
 type State struct {
-	baseline config.Settings
-	drafts   []config.Command
+	baseline      config.Settings
+	baselineByID  map[string]config.Command
+	baselineSnaps map[string]commandSnap
+	drafts        []config.Command
 }
 
 func New(st config.Settings) *State {
@@ -42,6 +44,20 @@ func New(st config.Settings) *State {
 func (s *State) Reset(st config.Settings) {
 	s.baseline = config.CloneSettings(st)
 	s.drafts = config.CloneCommands(st.Commands)
+	s.rebuildBaselineIndex()
+}
+
+func (s *State) rebuildBaselineIndex() {
+	n := len(s.baseline.Commands)
+	byID := make(map[string]config.Command, n)
+	snaps := make(map[string]commandSnap, n)
+	for i := range s.baseline.Commands {
+		c := s.baseline.Commands[i]
+		byID[c.ID] = c
+		snaps[c.ID] = snapOf(c)
+	}
+	s.baselineByID = byID
+	s.baselineSnaps = snaps
 }
 
 func (s *State) Baseline() config.Settings {
@@ -100,11 +116,11 @@ func (s *State) IsDirty(id string) bool {
 
 // IsCommandDirty 接收 UI 信号实时值与基线比对，避免在视图层复制比对规则。
 func (s *State) IsCommandDirty(c config.Command) bool {
-	saved, ok := s.baselineCmd(c.ID)
+	saved, ok := s.baselineSnaps[c.ID]
 	if !ok {
 		return true
 	}
-	return snapOf(c) != snapOf(saved)
+	return snapOf(c) != saved
 }
 
 func (s *State) DirtyCount() int {
@@ -355,6 +371,7 @@ func (s *State) commit(update UpdateFunc, mutate func(*config.Settings)) error {
 		return err
 	}
 	s.baseline = config.CloneSettings(committed)
+	s.rebuildBaselineIndex()
 	return nil
 }
 
@@ -381,12 +398,8 @@ func (s *State) commandsWithOne(id string) []config.Command {
 }
 
 func (s *State) baselineCmd(id string) (config.Command, bool) {
-	for _, c := range s.baseline.Commands {
-		if c.ID == id {
-			return c, true
-		}
-	}
-	return config.Command{}, false
+	c, ok := s.baselineByID[id]
+	return c, ok
 }
 
 // commandSnap 仅比对检查器可编辑的字段：分组由侧栏/拖拽即时落盘，不进入未保存比对。

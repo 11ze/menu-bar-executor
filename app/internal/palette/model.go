@@ -2,6 +2,9 @@
 package palette
 
 import (
+	"slices"
+	"strings"
+
 	"menubar-executor/internal/config"
 )
 
@@ -45,16 +48,19 @@ func (v GroupVisibility) IsCommandVisible(c config.Command) bool {
 	if c.Hidden {
 		return false
 	}
-	g := config.NormalizedGroup(c.Group)
-	if g == nil {
+	g, ok := config.TrimmedGroup(c.Group)
+	if !ok {
 		return !v.HideUngrouped
 	}
-	return !v.IsGroupHidden(g)
+	return !slices.Contains(v.HiddenGroups, g)
 }
 
 // Derive 对应 PaletteListModel.derive：先按可见性与搜索过滤（保持原顺序），再分组。
 // match 为 nil 时不过滤（空查询）。
 func Derive(commands []config.Command, match func(name string) bool, groupOrder []string, visibility GroupVisibility, previousIndex int) Model {
+	if len(commands) == 0 {
+		return Model{}
+	}
 	filtered := make([]config.Command, 0, len(commands))
 	for _, c := range commands {
 		if !visibility.IsCommandVisible(c) {
@@ -69,8 +75,61 @@ func Derive(commands []config.Command, match func(name string) bool, groupOrder 
 	return Model{
 		Items:          items,
 		SelectedIndex:  adjustedIndex(previousIndex, items),
-		HasAnyCommands: len(commands) > 0,
+		HasAnyCommands: true,
 	}
+}
+
+func buildItems(filtered []config.Command, groupOrder []string) []Item {
+	if len(filtered) == 0 {
+		return nil
+	}
+	grouped := make(map[string][]int, 8)
+	var firstSeen []string
+	var ungrouped []int
+	for i := range filtered {
+		g, ok := config.TrimmedGroup(filtered[i].Group)
+		if !ok {
+			ungrouped = append(ungrouped, i)
+			continue
+		}
+		if _, exists := grouped[g]; !exists {
+			firstSeen = append(firstSeen, g)
+		}
+		grouped[g] = append(grouped[g], i)
+	}
+
+	ordered := make([]string, 0, len(firstSeen))
+	placed := make(map[string]bool, len(firstSeen))
+	for _, raw := range groupOrder {
+		name := strings.TrimSpace(raw)
+		if name == "" || placed[name] {
+			continue
+		}
+		if _, ok := grouped[name]; ok {
+			placed[name] = true
+			ordered = append(ordered, name)
+		}
+	}
+	for _, name := range firstSeen {
+		if !placed[name] {
+			ordered = append(ordered, name)
+		}
+	}
+
+	items := make([]Item, 0, len(filtered)+len(ordered))
+	displayIndex := 1
+	for _, g := range ordered {
+		items = append(items, Item{Header: g})
+		for _, idx := range grouped[g] {
+			items = append(items, Item{Command: &filtered[idx], DisplayIndex: displayIndex})
+			displayIndex++
+		}
+	}
+	for _, idx := range ungrouped {
+		items = append(items, Item{Command: &filtered[idx], DisplayIndex: displayIndex})
+		displayIndex++
+	}
+	return items
 }
 
 // SelectedCommand 返回当前选中命令，越界返回 nil。
@@ -135,8 +194,8 @@ func (m Model) MovedDown() (Model, bool) {
 func GroupNames(commands []config.Command, groupOrder []string) []string {
 	hasCommand := make(map[string]bool, len(commands))
 	for i := range commands {
-		if g := config.NormalizedGroup(commands[i].Group); g != nil {
-			hasCommand[*g] = true
+		if g, ok := config.TrimmedGroup(commands[i].Group); ok {
+			hasCommand[g] = true
 		}
 	}
 	var names []string
@@ -146,40 +205,6 @@ func GroupNames(commands []config.Command, groupOrder []string) []string {
 		}
 	}
 	return names
-}
-
-func buildItems(commands []config.Command, groupOrder []string) []Item {
-	if len(commands) == 0 {
-		return nil
-	}
-	grouped := map[string][]config.Command{}
-	var ungrouped []config.Command
-	for _, c := range commands {
-		g := config.NormalizedGroup(c.Group)
-		if g == nil {
-			ungrouped = append(ungrouped, c)
-			continue
-		}
-		grouped[*g] = append(grouped[*g], c)
-	}
-	sorted := GroupNames(commands, groupOrder)
-
-	items := make([]Item, 0, len(commands)+len(sorted))
-	displayIndex := 1
-	for _, g := range sorted {
-		items = append(items, Item{Header: g})
-		for _, c := range grouped[g] {
-			cmd := c
-			items = append(items, Item{Command: &cmd, DisplayIndex: displayIndex})
-			displayIndex++
-		}
-	}
-	for _, c := range ungrouped {
-		cmd := c
-		items = append(items, Item{Command: &cmd, DisplayIndex: displayIndex})
-		displayIndex++
-	}
-	return items
 }
 
 func adjustedIndex(previous int, items []Item) int {
