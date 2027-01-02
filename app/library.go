@@ -60,31 +60,32 @@ var (
 	libSmallBtn   = style.Of(style.FontSize(11), style.Height(26), style.Padding(0, 8), style.Radius(6), style.Background(style.Transparent), style.BorderWidth(1), style.BorderColor(colLine), style.TextColor(colMuted))
 	libSearchBox  = style.Of(style.Height(40), style.Padding(0, 12, 8, 12))
 	// SearchField 自带左侧 28pt 放大镜内边距，这里只留右侧清空按钮位，不覆盖左侧内边距。
-	libSearchIn     = style.Of(style.Height(32), style.FontSize(13), style.PaddingRight(26), style.Radius(8), style.Background(colChrome), style.BorderWidth(0), style.Focused(style.BorderWidth(0)))
-	libListScroll   = style.Of(style.Grow(1), style.Padding(4, 8, 8, 8), style.Background(style.Transparent))
-	libTags         = style.Of(style.Direction(style.Horizontal), style.Gap(4), style.Align(style.Center))
-	libTag          = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colSubtle), style.TextColor(colMuted))
-	libTagAuto      = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colSubtle), style.TextColor(colSelectedText))
-	libTagFailure   = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colPillErrBg), style.TextColor(colPillErrText))
-	libTagNew       = style.Of(libTag, style.Background(colSelection), style.BorderWidth(1), style.BorderColor(colSelectionBorder), style.TextColor(colSelectedText))
-	libDirtyDot     = style.Of(style.Width(6), style.Height(6), style.Radius(3), style.Background(colAccent), style.NoShrink(true))
-	libNavCount     = style.Of(style.Direction(style.Horizontal), style.MinWidth(18), style.Height(17), style.Padding(0, 5), style.Radius(9), style.Align(style.Center), style.Justify(style.Center), style.Background(colSelection), style.NoShrink(true))
-	libNavCountText = style.Of(style.FontSize(10.5), style.FontWeight(600), style.Font("monospace"), style.TextColor(colSelectedText))
-	libRow          = style.Of(style.Direction(style.Horizontal), style.Height(40), style.Padding(0, 12), style.Gap(10), style.Align(style.Center), style.Radius(8), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Transparent))
-	libRowSel       = style.Of(libRow, style.Background(colSelection), style.BorderColor(colSelectionBorder))
-	libRowDrop      = style.Of(libRow, style.Background(colSelection), style.BorderColor(colAccent))
-	libRowName      = style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colText), style.SingleLine(true))
-	libRowNameSel   = style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colSelectedRow), style.SingleLine(true))
-	libInspector    = style.Of(style.Grow(1), style.Height(style.Fill), style.Background(colMaterial))
-	libFieldLabel   = style.Of(style.FontSize(10.5), style.FontWeight(500), style.TextColor(colMuted), style.Height(15))
-	libInput        = style.Of(style.Height(36), style.FontSize(13), style.Padding(0, 8), style.Radius(8), style.Background(colSurface), style.BorderWidth(1), style.BorderColor(colLine))
-	libHint         = style.Of(style.FontSize(10), style.TextColor(colMuted))
-	libOptionRow    = style.Of(style.Direction(style.Horizontal), style.Width(style.Fill), style.Height(30), style.Align(style.Center), style.Gap(10))
-	libBottomBar    = style.Of(style.Direction(style.Horizontal), style.Height(52), style.Padding(0, 20), style.Align(style.Center), style.Gap(10), style.Background(colMaterial), style.BorderWidth(1, 0, 0, 0), style.BorderColor(colLine))
-	libSecondaryBtn = style.Of(style.FontSize(11), style.Height(28), style.Padding(0, 12), style.Radius(6), style.Background(colSubtle), style.TextColor(colText))
-	libPrimaryBtn   = style.Of(style.FontSize(11), style.Height(28), style.Padding(0, 12), style.Radius(6), style.Background(colAccent), style.TextColor(style.RGB(255, 255, 255)))
-	libSectionCard  = style.Of(style.Background(colSurface), style.Radius(12), style.BorderWidth(1), style.BorderColor(colLine), style.Padding(0, 16))
-	libSetRow       = style.Of(style.Direction(style.Horizontal), style.Padding(10, 0), style.Gap(24), style.Align(style.Center), style.Width(style.Fill))
+	libSearchIn            = style.Of(style.Height(32), style.FontSize(13), style.PaddingRight(26), style.Radius(8), style.Background(colChrome), style.BorderWidth(0), style.Focused(style.BorderWidth(0)))
+	libListScroll          = style.Of(style.Grow(1), style.Padding(4, 8, 16, 8), style.Background(style.Transparent))
+	libListScrollbarInsets = style.Pad(0, 0, 10, 0)
+	libTags                = style.Of(style.Direction(style.Horizontal), style.Gap(4), style.Align(style.Center))
+	libTag                 = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colSubtle), style.TextColor(colMuted))
+	libTagAuto             = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colSubtle), style.TextColor(colSelectedText))
+	libTagFailure          = style.Of(style.FontSize(9.5), style.Padding(1, 5), style.Radius(4), style.Background(colPillErrBg), style.TextColor(colPillErrText))
+	libTagNew              = style.Of(libTag, style.Background(colSelection), style.BorderWidth(1), style.BorderColor(colSelectionBorder), style.TextColor(colSelectedText))
+	libDirtyDot            = style.Of(style.Width(6), style.Height(6), style.Radius(3), style.Background(colAccent), style.NoShrink(true))
+	libNavCount            = style.Of(style.Direction(style.Horizontal), style.MinWidth(18), style.Height(17), style.Padding(0, 5), style.Radius(9), style.Align(style.Center), style.Justify(style.Center), style.Background(colSelection), style.NoShrink(true))
+	libNavCountText        = style.Of(style.FontSize(10.5), style.FontWeight(600), style.Font("monospace"), style.TextColor(colSelectedText))
+	libRow                 = style.Of(style.Direction(style.Horizontal), style.Height(40), style.Padding(0, 12), style.Gap(10), style.Align(style.Center), style.Radius(8), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Transparent))
+	libRowSel              = style.Of(libRow, style.Background(colSelection), style.BorderColor(colSelectionBorder))
+	libRowDrop             = style.Of(libRow, style.Background(colSelection), style.BorderColor(colAccent))
+	libRowName             = style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colText), style.SingleLine(true))
+	libRowNameSel          = style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colSelectedRow), style.SingleLine(true))
+	libInspector           = style.Of(style.Grow(1), style.Height(style.Fill), style.Background(colMaterial))
+	libFieldLabel          = style.Of(style.FontSize(10.5), style.FontWeight(500), style.TextColor(colMuted), style.Height(15))
+	libInput               = style.Of(style.Height(36), style.FontSize(13), style.Padding(0, 8), style.Radius(8), style.Background(colSurface), style.BorderWidth(1), style.BorderColor(colLine))
+	libHint                = style.Of(style.FontSize(10), style.TextColor(colMuted))
+	libOptionRow           = style.Of(style.Direction(style.Horizontal), style.Width(style.Fill), style.Height(30), style.Align(style.Center), style.Gap(10))
+	libBottomBar           = style.Of(style.Direction(style.Horizontal), style.Height(52), style.Padding(0, 20), style.Align(style.Center), style.Gap(10), style.Background(colMaterial), style.BorderWidth(1, 0, 0, 0), style.BorderColor(colLine))
+	libSecondaryBtn        = style.Of(style.FontSize(11), style.Height(28), style.Padding(0, 12), style.Radius(6), style.Background(colSubtle), style.TextColor(colText))
+	libPrimaryBtn          = style.Of(style.FontSize(11), style.Height(28), style.Padding(0, 12), style.Radius(6), style.Background(colAccent), style.TextColor(style.RGB(255, 255, 255)))
+	libSectionCard         = style.Of(style.Background(colSurface), style.Radius(12), style.BorderWidth(1), style.BorderColor(colLine), style.Padding(0, 16))
+	libSetRow              = style.Of(style.Direction(style.Horizontal), style.Padding(10, 0), style.Gap(24), style.Align(style.Center), style.Width(style.Fill))
 	// 设置页右侧控件的统一宽度。窗口主题把焦点环画在控件内侧（applyInsetFocusRing），
 	// 聚焦不改变控件外沿，录制器与下拉在静止和聚焦时右边缘都对齐。
 	libSetWidth = style.Of(style.Width(160))
@@ -504,7 +505,7 @@ func (su *settingsUI) sidebarLib() {
 		ui.Box().Style(style.Of(style.Padding(0, 10))).Children(func() {
 			ui.Divider()
 		})
-		ui.Column().Style(style.Of(style.Padding(10, 10, 10, 10), style.Gap(2))).Children(func() {
+		ui.Column().Style(style.Of(style.Padding(10, 10, 14, 10), style.Gap(2))).Children(func() {
 			nav(library.HistoryRoute(), iconClock, "执行历史", nil)
 			nav(library.SettingsRoute(), iconSliders, "设置", nil)
 		})
@@ -581,7 +582,8 @@ func (su *settingsUI) commandsRoute() {
 					OnActivate(func(c *commandCard) {
 						su.selCmd.Set(c.id)
 					}).
-					Style(libListScroll)
+					Style(libListScroll).
+					ScrollbarInsets(libListScrollbarInsets)
 				ui.Show(func() bool { return len(cards.Get()) == 0 }, func() {
 					ui.Column().Style(style.Of(style.Grow(1), style.Align(style.Center), style.Direction(style.Vertical), style.Gap(8), style.Padding(24))).Children(func() {
 						ui.Text("没有命令").Style(style.Of(style.FontSize(13), style.FontWeight(500), style.TextColor(colText)))
@@ -885,7 +887,8 @@ func (su *settingsUI) historyRoute() {
 					SelectionColor(style.Transparent).
 					RowStyle(style.Of(style.Padding(1, 0))).
 					OnActivate(func(r history.Record) { su.histSel.Set(r.ID) }).
-					Style(libListScroll)
+					Style(libListScroll).
+					ScrollbarInsets(libListScrollbarInsets)
 				ui.Show(func() bool { return len(recs()) == 0 }, func() {
 					ui.Text("暂无执行记录。").Style(style.Of(style.FontSize(12), style.TextColor(colMuted), style.Padding(16)))
 				})

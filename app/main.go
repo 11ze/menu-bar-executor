@@ -1381,25 +1381,19 @@ var (
 	listStyle = s.Of(s.Grow(1), s.Padding(8), s.Background(s.Transparent))
 	rowStyle  = s.Of(s.Padding(1, 0))
 
-	// BorderWidth(1) + PaddingLeft(19) = 20pt，相对组头 12pt 精确右移 8pt。
+	// PaddingLeft(20) 相对组头 12pt 精确右移 8pt。
 	row = s.Of(
-		s.Direction(s.Horizontal), s.Padding(0, 12, 0, 19), s.Gap(10), s.Height(38),
+		s.Direction(s.Horizontal), s.Padding(0, 13, 0, 20), s.Gap(10), s.Height(38),
 		s.Align(s.Center), s.Radius(8), s.Width(s.Fill),
-		s.BorderWidth(1), s.BorderColor(s.Transparent),
 	)
-	rowSelected = s.Of(
-		row,
-		s.Background(colSelection),
-		s.BorderColor(colSelectionBorder),
-		s.Shadow(s.BoxShadow{Y: 1, Color: colPanelRim, Inset: true}),
-	)
-	rowHover = s.Of(row, s.Background(colRowHover))
-	nameWrap = s.Of(s.Align(s.Center), s.Shrink(1), s.MinWidth(84))
-	rowRight = s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Shrink(2), s.MinWidth(0))
-	name     = s.Of(s.FontSize(13.5), s.TextColor(colText), s.SingleLine(true))
-	selName  = s.Of(s.FontSize(13.5), s.FontWeight(500), s.TextColor(colText), s.SingleLine(true))
-	nameHit  = s.Of(s.FontSize(13.5), s.TextColor(colPanelHitText), s.TextBackground(colPanelHitBg), s.FontWeight(600), s.SingleLine(true))
-	nameRow  = s.Of(s.Direction(s.Horizontal))
+	rowSelected = s.Of(row, s.Background(colSelection))
+	rowHover    = s.Of(row, s.Background(colRowHover))
+	nameWrap    = s.Of(s.Align(s.Center), s.Shrink(1), s.MinWidth(84))
+	rowRight    = s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Shrink(2), s.MinWidth(0))
+	name        = s.Of(s.FontSize(13.5), s.TextColor(colText), s.SingleLine(true))
+	selName     = s.Of(s.FontSize(13.5), s.FontWeight(500), s.TextColor(colText), s.SingleLine(true))
+	nameHit     = s.Of(s.FontSize(13.5), s.TextColor(colPanelHitText), s.TextBackground(colPanelHitBg), s.FontWeight(600), s.SingleLine(true))
+	nameRow     = s.Of(s.Direction(s.Horizontal))
 
 	// 状态药丸不设写死的窄上限：尽量吃满命令名右侧剩余空间，只在整行放不下时收缩省略。
 	statusPillBase = s.Of(

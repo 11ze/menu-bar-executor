@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"image"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -187,5 +189,150 @@ func TestInspectorDropsGroupFieldAndDirSpansFullWidth(t *testing.T) {
 	if widths["工作目录"] != widths["命令名称"] || widths["工作目录"] != widths["命令内容"] {
 		t.Errorf("工作目录宽度 %v，应跟命令名称 %v、命令内容 %v 一样",
 			widths["工作目录"], widths["命令名称"], widths["命令内容"])
+	}
+}
+
+// 侧栏底部和列表滚到底部都要留出避开 16pt 窗口圆角的呼吸空间。
+func TestLibraryWindowBottomBreathingRoom(t *testing.T) {
+	t.Run("侧栏底部留白", func(t *testing.T) {
+		a := newTestApp(t)
+		seedTestSettings(a, config.Settings{GroupOrder: []string{"Git"}})
+		su := newSettingsUI(a, library.SettingsRoute())
+
+		const h = 560
+		tt := ui.NewTester(func() { su.sidebarLib() }, libSidebarWidth, h)
+		defer tt.Close()
+		tt.Frame()
+
+		r, ok := tt.Find("设置")
+		if !ok {
+			t.Fatal("找不到侧栏底部「设置」项")
+		}
+		assertBottomGap(t, tt.Image(), int(r.Center().X), int(r.Y+r.H), h, 14, "侧栏「设置」")
+	})
+
+	t.Run("中栏命令列表滚到底部留白与滚动条内缩", func(t *testing.T) {
+		a := newTestApp(t)
+		cmds := make([]config.Command, 20)
+		for i := range cmds {
+			cmds[i] = config.Command{
+				ID:      fmt.Sprintf("C%d", i),
+				Name:    fmt.Sprintf("item%02d", i),
+				Command: "true",
+			}
+		}
+		seedTestSettings(a, config.Settings{Commands: cmds})
+		su := newSettingsUI(a, library.AllRoute())
+		su.selCmd.Set("C19")
+
+		const h = 400
+		tt := ui.NewTester(func() { su.commandsRoute() }, 820, h)
+		defer tt.Close()
+		tt.Frame()
+
+		for range 8 {
+			tt.Wheel(ui.Point{X: 180, Y: 200}, 0, 400, true, 0)
+			tt.Frame()
+		}
+		tt.MoveTo(ui.Point{X: 180, Y: 200})
+		tt.Frame()
+
+		r, ok := tt.Find("item19")
+		if !ok {
+			t.Fatalf("滚到底部后找不到最后一条命令 item19, texts=%v", tt.Texts())
+		}
+		x := int(r.X + r.W + 20)
+		if x >= 320 {
+			x = 220
+		}
+		img := tt.Image()
+		assertBottomGap(t, img, x, int(r.Y+r.H), h, 17, "命令列表 item19")
+		assertListScrollbarBottomClearance(t, img, libListWidth, h, 10, "命令列表")
+	})
+
+	t.Run("中栏历史列表滚到底部留白与滚动条内缩", func(t *testing.T) {
+		a := newTestApp(t)
+		su := newSettingsUI(a, library.HistoryRoute())
+		recs := make([]history.Record, 20)
+		for i := range recs {
+			recs[i] = history.Record{
+				ID:          fmt.Sprintf("H%d", i),
+				CommandName: fmt.Sprintf("hist%02d", i),
+				CommandText: "true",
+				Success:     true,
+				ExecutedAt:  "2026-12-13T05:00:00Z",
+			}
+		}
+		su.records.Set(recs)
+		su.histSel.Set("H19")
+
+		const h = 400
+		tt := ui.NewTester(func() { su.historyRoute() }, 820, h)
+		defer tt.Close()
+		tt.Frame()
+
+		for range 8 {
+			tt.Wheel(ui.Point{X: 180, Y: 200}, 0, 400, true, 0)
+			tt.Frame()
+		}
+		tt.MoveTo(ui.Point{X: 180, Y: 200})
+		tt.Frame()
+
+		r, ok := tt.Find("hist19")
+		if !ok {
+			t.Fatalf("滚到底部后找不到最后一条记录 hist19, texts=%v", tt.Texts())
+		}
+		x := int(r.X + r.W + 20)
+		if x >= 240 {
+			x = 180
+		}
+		img := tt.Image()
+		assertBottomGap(t, img, x, int(r.Y+r.H), h, 17, "历史列表 hist19")
+		assertListScrollbarBottomClearance(t, img, libListWidth, h, 10, "历史列表")
+	})
+}
+
+func assertBottomGap(t *testing.T, img *image.RGBA, x, topY, height, minGap int, label string) {
+	t.Helper()
+	bg := img.RGBAAt(x, height-1)
+	pillBottom := -1
+	for y := height - 1; y >= topY; y-- {
+		if img.RGBAAt(x, y) != bg {
+			pillBottom = y
+			break
+		}
+	}
+	if pillBottom < 0 {
+		t.Fatalf("未检测到 %s 选中胶囊底边，底色=%v", label, bg)
+	}
+	if gap := (height - 1) - pillBottom; gap < minGap {
+		t.Fatalf("%s 底部留白仅 %dpx（pillBottom=%d, h=%d），预期至少 %dpx", label, gap, pillBottom, height, minGap)
+	}
+}
+
+func assertListScrollbarBottomClearance(t *testing.T, img *image.RGBA, listRight, height, minInset int, label string) {
+	t.Helper()
+	bg := img.RGBAAt(listRight-20, height-1)
+	foundThumb := false
+	for y := height - 60; y < height-minInset; y++ {
+		for x := listRight - 12; x <= listRight-2; x++ {
+			if img.RGBAAt(x, y) != bg {
+				foundThumb = true
+				break
+			}
+		}
+		if foundThumb {
+			break
+		}
+	}
+	if !foundThumb {
+		t.Fatalf("%s 滚到底部后未检测到垂直滚动条滑块，无法验证底部内缩", label)
+	}
+	for y := height - minInset; y < height; y++ {
+		for x := listRight - 12; x <= listRight-2; x++ {
+			if px := img.RGBAAt(x, y); px != bg {
+				t.Fatalf("%s 滚动条侵入底部内缩区 (%d,%d)=%v，底色=%v，要求底端留出 %dpx", label, x, y, px, bg, minInset)
+			}
+		}
 	}
 }

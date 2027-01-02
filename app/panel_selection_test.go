@@ -52,6 +52,52 @@ func TestPanelDrawsSelectedRow(t *testing.T) {
 	}
 }
 
+func TestPanelSelectedRowIsFlat(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{name: "浅色", dark: false},
+		{name: "深色", dark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := panelTestApp(t)
+			tt := ui.NewTester(a.view, panelWidth, panelHeight)
+			defer tt.Close()
+			tt.SetDark(tc.dark)
+			tt.Frame()
+
+			r, ok := tt.Find("查看改动")
+			if !ok {
+				t.Fatal("找不到选中的命令行")
+			}
+			img := tt.Image()
+			midX := panelWidth / 2
+			centerY := int(r.Y + r.H/2)
+			fill := img.RGBAAt(midX, centerY)
+			bg := img.RGBAAt(midX, panelHeight-10)
+			if fill == bg {
+				t.Fatalf("选中行底色 %v 与面板底色 %v 相同，选中态未绘制", fill, bg)
+			}
+
+			fillRows := 0
+			for y := centerY - 19; y <= centerY+19; y++ {
+				px := img.RGBAAt(midX, y)
+				if px == fill {
+					fillRows++
+					continue
+				}
+				if px != bg {
+					t.Fatalf("选中行 (%d,%d) 出现非扁平像素 %v，预期仅含底色 %v 或面板底色 %v", midX, y, px, fill, bg)
+				}
+			}
+			if fillRows < 36 {
+				t.Fatalf("选中行实心填充高度仅 %dpx，预期至少 36px", fillRows)
+			}
+		})
+	}
+}
+
 // diffPixels 统计两张同尺寸图片里颜色不同的像素数。
 func diffPixels(x, y *image.RGBA) int {
 	if x.Rect != y.Rect {
